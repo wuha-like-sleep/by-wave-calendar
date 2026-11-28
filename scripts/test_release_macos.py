@@ -107,6 +107,66 @@ class ReleaseSafetyTests(unittest.TestCase):
                 release.sign_jar(jar, "fingerprint")
             self.assertEqual(jar.read_bytes(), before)
 
+    def test_skiko_pruning_keeps_host_universal_and_unrelated_resources_on_both_architectures(self):
+        for target, foreign in [("arm64", "x86_64"), ("x86_64", "arm64")]:
+            with self.subTest(target=target), tempfile.TemporaryDirectory() as folder:
+                app = Path(folder) / "App.app"
+                libs = app / "Contents/app"
+                libs.mkdir(parents=True)
+                (libs / f"libskiko-macos-{'arm64' if target == 'arm64' else 'x64'}.dylib").write_bytes(b"host")
+                jar = libs / "skiko-awt-runtime-macos-test.jar"
+                name = "libskiko-macos-x64.dylib"
+                with zipfile.ZipFile(jar, "w") as z:
+                    z.writestr(name, bytes.fromhex("cffaedfe") + foreign.encode())
+                    z.writestr(name + ".sha256", "digest")
+                    z.writestr("libskiko-macos-arm64.dylib", bytes.fromhex("cafebabe") + b"arm64 x86_64")
+                    z.writestr("libskiko-macos-arm64.dylib.sha256", "universal digest")
+                    z.writestr("Other.class", "class bytes")
+                    z.writestr("unrelated.dylib", bytes.fromhex("cffaedfe") + foreign.encode())
+                def architectures(*args, **kwargs):
+                    return target if Path(args[-1]).read_bytes() == b"host" else Path(args[-1]).read_bytes()[4:].decode()
+                with patch.object(release, "run", side_effect=architectures):
+                    report = release.prune_other_arch_skiko(app, target)
+                self.assertEqual(report[0]["entries"], [name, name + ".sha256"])
+                with zipfile.ZipFile(jar) as z:
+                    self.assertNotIn(name, z.namelist())
+                    self.assertEqual(z.read("Other.class"), b"class bytes")
+                    self.assertEqual(z.read("libskiko-macos-arm64.dylib.sha256"), b"universal digest")
+                    self.assertIn("unrelated.dylib", z.namelist())
+
+    def test_skiko_pruning_requires_verified_host_path_and_keeps_matching_embedded_native(self):
+        with tempfile.TemporaryDirectory() as folder:
+            app = Path(folder) / "App.app"
+            libs = app / "Contents/app"
+            libs.mkdir(parents=True)
+            with self.assertRaisesRegex(ValueError, "matching host"):
+                release.prune_other_arch_skiko(app, "arm64")
+            host = libs / "libskiko-macos-arm64.dylib"
+            host.write_bytes(bytes.fromhex("cffaedfe"))
+            jar = libs / "skiko-awt-runtime-macos-arm64.jar"
+            with zipfile.ZipFile(jar, "w") as z:
+                z.writestr("libskiko-macos-x64.dylib", host.read_bytes())
+            before = jar.read_bytes()
+            with patch.object(release, "run", return_value="arm64"):
+                self.assertEqual(release.prune_other_arch_skiko(app, "arm64"), [])
+            self.assertEqual(jar.read_bytes(), before, "Actual Mach-O architecture, not its filename, decides")
+
+    def test_skiko_pruning_refuses_signed_jar_without_mutation(self):
+        with tempfile.TemporaryDirectory() as folder:
+            app = Path(folder) / "App.app"
+            libs = app / "Contents/app"
+            libs.mkdir(parents=True)
+            (libs / "libskiko-macos-arm64.dylib").write_bytes(b"host")
+            jar = libs / "skiko-awt-runtime-macos-test.jar"
+            with zipfile.ZipFile(jar, "w") as z:
+                z.writestr("libskiko-macos-x64.dylib", bytes.fromhex("cffaedfe"))
+                z.writestr("META-INF/VENDOR.SF", "signature")
+            before = jar.read_bytes()
+            with patch.object(release, "run", side_effect=["arm64", "x86_64"]):
+                with self.assertRaisesRegex(ValueError, "signed JAR"):
+                    release.prune_other_arch_skiko(app, "arm64")
+            self.assertEqual(jar.read_bytes(), before)
+
     def notarization(self, status, issues=None):
         with tempfile.TemporaryDirectory() as folder:
             stage = Path(folder)

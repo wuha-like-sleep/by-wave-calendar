@@ -91,6 +91,53 @@ def sign_jar(jar, identity):
     destination.replace(jar)
 
 
+def prune_other_arch_skiko(app, architecture):
+    """Compose extracts the host library but can retain the other CPU in its JAR.
+
+    Only remove verified, incompatible Skiko Mach-O resources and their digest.
+    The actual host loading path must exist and match before touching any JAR.
+    Universal libraries, Java classes and unrelated resources remain untouched.
+    """
+    if architecture not in ("arm64", "x86_64"):
+        raise ValueError("Unsupported Skiko target architecture")
+    host = app / f"Contents/app/libskiko-macos-{'arm64' if architecture == 'arm64' else 'x64'}.dylib"
+    if not host.is_file() or architecture not in run("lipo", "-archs", host, capture=True).split():
+        raise ValueError("Refusing Skiko pruning without its matching host loading path")
+    removed = []
+    for jar in sorted((app / "Contents/app").glob("skiko-awt-runtime-macos-*.jar")):
+        with zipfile.ZipFile(jar) as source:
+            omit = set()
+            with tempfile.TemporaryDirectory(prefix="bywave-skiko-", dir="/private/tmp") as folder:
+                for info in source.infolist():
+                    if not re.fullmatch(r"libskiko-macos-(?:arm64|x64)\.dylib", info.filename):
+                        continue
+                    probe = Path(folder) / "library.dylib"
+                    probe.write_bytes(source.read(info))
+                    if not is_macho(probe):
+                        continue
+                    native_arches = set(run("lipo", "-archs", probe, capture=True).split())
+                    if not native_arches or architecture in native_arches or not native_arches <= {"arm64", "x86_64"}:
+                        continue
+                    omit.add(info.filename)
+                    if info.filename + ".sha256" in source.namelist():
+                        omit.add(info.filename + ".sha256")
+            if not omit:
+                continue
+            if any(re.match(r"META-INF/[^/]+\.(SF|RSA|DSA|EC)$", n, re.I) for n in source.namelist()):
+                raise ValueError(f"Refusing to invalidate a signed JAR: {jar.name}")
+            before = hashlib.sha256(jar.read_bytes()).hexdigest()
+            destination = jar.with_suffix(".jar.pruned")
+            with zipfile.ZipFile(destination, "w") as output:
+                output.comment = source.comment
+                for info in source.infolist():
+                    if info.filename not in omit:
+                        output.writestr(info, source.read(info))
+        destination.replace(jar)
+        removed.append({"jar": jar.name, "entries": sorted(omit), "beforeSha256": before,
+                        "afterSha256": hashlib.sha256(jar.read_bytes()).hexdigest()})
+    return removed
+
+
 def validate_app(app, team, architecture):
     with (app / "Contents/Info.plist").open("rb") as f:
         info = plistlib.load(f)
@@ -142,6 +189,7 @@ def build(args):
         "--project-cache-dir", stage / "project-cache",
         "test", "createDistributable", "--no-daemon", env=env)
     app = stage / "build/compose/binaries/main/app/ByWaveCalendar.app"
+    pruned = prune_other_arch_skiko(app, architecture)
     for jar in sorted(app.rglob("*.jar")):
         sign_jar(jar, args.identity)
     for path in sorted(app.rglob("*"), key=lambda p: len(p.parts), reverse=True):
@@ -156,6 +204,8 @@ def build(args):
     state = {"app": str(app), "identity": args.identity, "team": args.team_id,
              "architecture": architecture, "javaHome": str(java),
              "version": info["CFBundleShortVersionString"],
+             "packagingScriptSha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+             "prunedSkikoResources": pruned,
              "sourceCommit": run("git", "-C", ROOT, "rev-parse", "HEAD", capture=True),
              "sourceDirty": bool(run("git", "-C", ROOT, "status", "--porcelain", capture=True))}
     write_state(stage, state)
