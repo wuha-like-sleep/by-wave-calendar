@@ -61,6 +61,7 @@ import { audit } from "../lib/audit.js";
 import { fetchIcsUrl, importIcsText, previewIcsText, refreshSubscription, type ImportPreview } from "../lib/ics_import.js";
 import { buildIcsFeed } from "../services/ics.js";
 import { extraTimeZoneOf, rawIcsStartIsUtc, timeZoneToPinOnCopy } from "../lib/event_zone.js";
+import { publicIosStoreVersion, IOS_APP_STORE_URL } from "../lib/ios_store_release.js";
 import { listRecentLogins, recordLoginEvent } from "../lib/login_history.js";
 import { recordLoginAuthFailure } from "../lib/security_events.js";
 import { canEdit, canView, isOwner, listMembers, listPendingInvitations, listVisibleCalendarIds } from "../lib/calendar_access.js";
@@ -351,7 +352,7 @@ export async function webRoutes(app: FastifyInstance) {
   // buttons. Don't conditionally include the keys — the template reads
   // them with `<%= varName %>` which would print "undefined" on missing.
   app.get("/download", async (req, reply) => {
-    const settings = await getSettings();
+    const [settings, iosVersion] = await Promise.all([getSettings(), publicIosStoreVersion()]);
     // Read the Android release manifest so the version + APK link shown on
     // /download stays in sync with what the in-app updater sees. Falls
     // back to "not yet published" placeholders if the manifest is missing.
@@ -392,11 +393,8 @@ export async function webRoutes(app: FastifyInstance) {
       // to primary CTA when iosAppStoreUrl is non-empty and automatically
       // demotes TestFlight to a small secondary "Beta" link below — no
       // template change needed.
-      // iosVersion 是写死值（iOS 没有本站 latest 接口可同源），必须与
-      // App Store 在架版本一致：2026-11-19 核对商店页为 1.7.3（工程里
-      // 的 MARKETING_VERSION 是下一版在研版本，不能拿来当在架版本）。
-      iosVersion: "1.7.3",
-      iosAppStoreUrl: "https://apps.apple.com/us/app/bywavecalendar/id6772655143",
+      iosVersion,
+      iosAppStoreUrl: IOS_APP_STORE_URL,
       iosTestFlightUrl: "https://testflight.apple.com/join/rkM3hkpX",
       iosEtaWeek: tr(req, "download.eta.thisWeek"),
       // Android — version + APK URL come from the live manifest at

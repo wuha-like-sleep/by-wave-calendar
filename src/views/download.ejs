@@ -27,7 +27,6 @@
         <p class="mt-1 text-sm text-slate-500">iPhone · iPad</p>
       </div>
       <div class="min-w-0">
-        <p class="text-xs font-mono text-slate-400">v<%= iosVersion %></p>
         <ul class="mt-3 text-sm text-slate-600 space-y-1.5">
           <li class="flex items-center gap-2"><span class="text-slate-900">·</span> <%= t("download.ios.feature1") %></li>
           <li class="flex items-center gap-2"><span class="text-slate-900">·</span> <%= t("download.ios.feature2") %></li>
@@ -38,6 +37,7 @@
               <a href="<%= iosAppStoreUrl %>" target="_blank" rel="noopener"
                  class="inline-flex items-center justify-center rounded-lg bg-brand-600 px-5 py-2.5 text-sm font-medium text-white hover:bg-brand-700 transition-colors">
                 <%= t("download.ios.appStore") %>
+                <% if (iosVersion) { %><span class="ml-2">v<%= iosVersion %></span><% } %>
               </a>
             </div>
             <% if (iosTestFlightUrl) { %>
