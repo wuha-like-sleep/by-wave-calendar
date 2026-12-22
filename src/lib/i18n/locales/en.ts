@@ -2206,7 +2206,7 @@ export const en = {
   "adminClientRelease.lead": "For Android and desktop, downloads and in-app updates use the same release for each platform. The server’s bundled releases are the default.",
   "adminClientRelease.source.override": "Manually pinned",
   "adminClientRelease.source.committed": "Follows server releases",
-  "adminClientRelease.pinned": "This version is pinned. Resume server updates to offer clients new bundled versions.",
+  "adminClientRelease.pinned": "This site is pinned to this version. Resume automatic updates to use the bundled manifest.",
   "adminClientRelease.invalidOverride": "The manual manifest is invalid. The server uses the bundled manifest if available.",
   "adminClientRelease.source.none": "No manifest yet",
   "adminClientRelease.source.current": "In effect: {label}",
@@ -2221,7 +2221,7 @@ export const en = {
   "adminClientRelease.field.rollout": "Rollout",
   "adminClientRelease.field.graceDays": "Forced-update grace",
   "adminClientRelease.graceValue": "{days} days",
-  "adminClientRelease.rolloutNote": "Rollout changes apply to this version only. They never pin or unpin a version.",
+  "adminClientRelease.rolloutNote": "Only the current version on this site’s update API is affected. Downloads and clients checking GitHub directly can still access public releases.",
   "adminClientRelease.rollout.custom": "This release uses a custom rollout.",
   "adminClientRelease.rollout.reset": "Reset rollout",
   "adminClientRelease.rollout.confirmReset": "Restore the rollout percentage from the bundled manifest?",
@@ -2865,7 +2865,7 @@ export const en = {
   "adminClientRelease.flash.emptyContent": "Content is empty — not saved",
   "adminClientRelease.flash.badJson": "That is not valid JSON — not saved",
   "adminClientRelease.flash.manifestUnreadable": "The reader cannot make sense of this manifest (missing versionCode / versionName, or no downloadable assets) — not saved",
-  "adminClientRelease.flash.badDownloadUrl": "Download URLs must be https:// — not saved: {list}",
+  "adminClientRelease.flash.invalidAsset": "The app cannot install this release. Check version bounds, HTTPS links or local filenames, file types, byte counts and 64-character SHA-256 hashes.",
   "adminClientRelease.flash.manifestSaved": "Saved the {platform} manifest: {versionName} ({versionCode})",
   "adminClientRelease.flash.badRollout": "The rollout percentage must be an integer between 0 and 100 — not saved",
   "adminClientRelease.flash.noManifestYet": "There is no manifest to roll out yet — publish one first, then set the rollout",
@@ -2888,7 +2888,7 @@ export const en = {
   "adminUsers.flash.notFound": "User not found",
   "adminEmailTemplates.flash.badEmail": "Please enter a valid email address",
   "adminEmailTemplates.flash.enumSep": ", ",
-  "adminClientRelease.flash.enumSep": ", ",
+  "adminUpdate.retrySetup": "The previous update did not finish. Back up local changes before retrying installation, build and database migration.",
 
 
   // Browser event local/source time display.

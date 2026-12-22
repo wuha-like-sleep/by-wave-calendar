@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { createPublicKey, verify as cryptoVerify } from "node:crypto";
-import { readFile, mkdtemp, rm, mkdir, copyFile, cp, stat } from "node:fs/promises";
+import { readFile, mkdtemp, rm, mkdir, copyFile, cp, stat, writeFile, rename } from "node:fs/promises";
 import { readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -21,6 +21,7 @@ export type UpdateStatus = {
   newCommits: { sha: string; subject: string; date: string }[];
   hasLocalChanges: boolean;
   localChanges: string[];
+  setupPending: boolean;
 };
 
 async function run(cmd: string, args: string[], timeoutMs = STEP_TIMEOUT_MS): Promise<{ stdout: string; stderr: string }> {
@@ -165,6 +166,22 @@ function fetchUpdateArgs(remote: string, branch: string): string[] {
   return ["fetch", "--", remote, `+refs/heads/${branch}:refs/remotes/${remote}/${branch}`];
 }
 
+// Moving HEAD only completes the source update. Keep the corresponding
+// commit pending until dependency installation, build and migrations pass.
+const pendingPath = (cwd: string) => path.join(cwd, "data", "server-setup-pending");
+async function recordSetupPending() {
+  const head = (await run("git", ["rev-parse", "HEAD"])).stdout.trim();
+  const target = pendingPath(CWD);
+  await mkdir(path.dirname(target), { recursive: true });
+  const temp = await mkdtemp(path.join(path.dirname(target), ".setup-"));
+  try {
+    await writeFile(path.join(temp, "revision"), head, { flag: "wx" });
+    await rename(path.join(temp, "revision"), target);
+  } finally {
+    await rm(temp, { recursive: true, force: true });
+  }
+}
+
 export async function checkForUpdates(remoteOverride?: string, cwd = CWD): Promise<UpdateStatus> {
   const remote = remoteOverride || pickRemote();
   const branch = pickBranch();
@@ -187,6 +204,7 @@ export async function checkForUpdates(remoteOverride?: string, cwd = CWD): Promi
     remoteSha: remoteSha.slice(0, 12), behind: newCommits.length, newCommits,
     hasLocalChanges: localChanges.length > 0,
     localChanges: localChanges.slice(0, 50),
+    setupPending: head === remoteSha && (await readFile(pendingPath(cwd), "utf8").catch(() => "")).trim() === head,
   };
 }
 
@@ -198,7 +216,7 @@ export type UpdateProgressEvent =
 
 const STEPS = (npm: { cmd: string; prefixArgs: string[] }, remote: string, branch: string): { name: string; cmd: string; args: string[] }[] => [
   { name: "git fetch", cmd: "git", args: fetchUpdateArgs(remote, branch) },
-  { name: "git reset --hard", cmd: "git", args: ["reset", "--hard", `${remote}/${branch}`] },
+  { name: "git reset --hard", cmd: "git", args: ["reset", "--hard", `refs/remotes/${remote}/${branch}`] },
   { name: "npm ci", cmd: npm.cmd, args: [...npm.prefixArgs, "ci", "--include=dev"] },
   { name: "npm run build", cmd: npm.cmd, args: [...npm.prefixArgs, "run", "build"] },
   { name: "db migrate", cmd: npm.cmd, args: [...npm.prefixArgs, "run", "db:migrate"] },
@@ -214,6 +232,11 @@ export async function* applyUpdateStream(remoteOverride?: string): AsyncGenerato
     yield { type: "start", step: s.name, index: i, total };
     try {
       const { stdout, stderr } = await run(s.cmd, s.args);
+      if (s.cmd === "git" && s.args[0] === "reset") {
+        // A read-only data directory must not turn a successful git step
+        // into a half-installed release. Continue the normal installation.
+        await recordSetupPending().catch(() => console.warn("Cannot record pending server setup"));
+      }
       yield {
         type: "done", step: s.name, index: i, total, ok: true,
         output: (stdout + (stderr ? "\n[stderr]\n" + stderr : "")).slice(0, 8000),
@@ -225,6 +248,7 @@ export async function* applyUpdateStream(remoteOverride?: string): AsyncGenerato
       break;
     }
   }
+  if (ok) await rm(pendingPath(CWD), { force: true }).catch(() => console.warn("Cannot clear pending server setup"));
   yield { type: "final", ok };
 }
 

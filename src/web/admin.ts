@@ -1,6 +1,7 @@
 import { releaseStore as androidStore, parseAndroidManifest, resolveApkUrls } from "../lib/android_release.js";
 import { releaseStore as desktopStore, parseDesktopManifest, resolveAssetUrls } from "../lib/desktop_release.js";
 import { IOS_APP_STORE_URL, iosStoreStatus } from "../lib/ios_store_release.js";
+import { canInstallRelease } from "../lib/client_release_validation.js";
 import { readFlash, redirectWithFlash } from "../lib/flash.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
@@ -3583,7 +3584,7 @@ export async function adminRoutes(app: FastifyInstance) {
       rolloutPercent: live?.rolloutPercent ?? 100,
       graceDays: live?.graceDays ?? 7,
       source, invalidOverride, rolloutOnly, overrideRaw, revision,
-      committed: committed && { versionCode: committed.versionCode, versionName: committed.versionName },
+      committed,
       clientAssets,
     };
   }
@@ -3709,15 +3710,7 @@ export async function adminRoutes(app: FastifyInstance) {
     // 安卓那边还有系统的安装包签名校验兜底,桌面端 DMG/MSI 没有等价闸门。
     // 镜像地址（mirrorUrl）同理：它排第三位不等于它不要紧 —— 主备都挂
     // 的时候全体用户就指着它了。
-    const assets = "assets" in ok ? Object.values(ok.assets) : [ok];
-    const bad = assets.flatMap(a => [a.downloadUrl, a.mirrorUrl]).filter(value => {
-      if (!value) return false;
-      try {
-        const url = new URL(value);
-        return url.protocol !== "https:" || !value.startsWith("https://") || !!url.username || !!url.password;
-      } catch { return true; }
-    });
-    if (bad.length) return back(tr(req, "adminClientRelease.flash.badDownloadUrl", { list: bad.join(tr(req, "adminClientRelease.flash.enumSep")) }));
+    if (!canInstallRelease(ok)) return back(tr(req, "adminClientRelease.flash.invalidAsset"));
 
     try {
       const saved = "assets" in ok

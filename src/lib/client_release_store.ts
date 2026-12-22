@@ -63,7 +63,10 @@ export function clientReleaseStore<T extends Release>(
     const live = rolloutOnly ? { ...committed, rolloutPercent: policy.rolloutPercent } : local?.release ?? committed;
     return {
       live, committed, rolloutOnly,
-      revision: local?.revision ?? "",
+      // Restoring the bundled release is safe only when both sides still
+      // match what the administrator reviewed in the confirmation dialog.
+      revision: createHash("sha256")
+        .update([platform, bundled?.revision ?? "-", local?.revision ?? "-"].join(":")).digest("hex"),
       source: local?.release ? "override" : committed ? "committed" : "none",
       invalidOverride: !!local && !local.release && !policy,
       overrideRaw: policy ? null : local?.raw ?? null,

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { execFile } from "node:child_process";
@@ -37,6 +37,16 @@ describe("admin update detection", () => {
   it("reports up to date only after a successful fetch and comparison", async () => {
     const { installed } = await repository(); const result = await checkForUpdates("origin", installed);
     expect(result.behind).toBe(0); expect(result.remoteSha).toBe(result.currentSha);
+    expect(result.setupPending).toBe(false);
+  });
+  it("does not claim a completed installation after a build or migration failure", async () => {
+    const { installed, git } = await repository();
+    const folder = path.join(installed, "data");
+    await mkdir(folder);
+    await writeFile(path.join(folder, "server-setup-pending"), await git(installed, "rev-parse", "HEAD"));
+    expect((await checkForUpdates("origin", installed)).setupPending).toBe(true);
+    await writeFile(path.join(folder, "server-setup-pending"), "other");
+    expect((await checkForUpdates("origin", installed)).setupPending).toBe(false);
   });
   it("shows local paths that need attention without reading file contents", async () => {
     const { installed } = await repository();

@@ -34,11 +34,25 @@ it("部署后读取同大小且时间戳相同的新清单，旧版暂停策略�
 it("同时编辑时只接受一次原始版本，保留管理员固定清单及后续放量", async () => {
   const store = clientReleaseStore("android", parseAndroidManifest, root);
   const pinned = parseAndroidManifest({ ...first, versionCode: 99, versionName: "1.0.0" }, new Date().toISOString())!;
-  const results = await Promise.all([store.save(pinned, ""), store.setRollout(0, 25, ""), store.save(null, "")]);
+  const { revision: initial } = await store.state();
+  const results = await Promise.all([store.save(pinned, initial), store.setRollout(0, 25, initial), store.save(null, initial)]);
   expect(results).toEqual([true, "versionChanged", false]);
   const { revision } = await store.state();
   await store.setRollout(20, 99, revision);
   const saved = JSON.parse(await readFile(path.join(root, "data/app-android-manifest.json"), "utf8"));
   expect(saved).toEqual({ ...pinned, rolloutPercent: 20 });
   expect((await store.state()).source).toBe("override");
+});
+
+it("服务器切换或移除自带清单后，过期的确认框不能解除手动固定", async () => {
+  const store = clientReleaseStore("android", parseAndroidManifest, root);
+  const pinned = parseAndroidManifest({ ...first, versionCode: 99 }, new Date().toISOString())!;
+  await store.save(pinned);
+  const initial = await store.state();
+  await writeFile(bundled, JSON.stringify({ ...first, versionCode: 27 }));
+  expect(await store.save(null, initial.revision)).toBe(false);
+  const changed = await store.state();
+  await rm(bundled);
+  expect(await store.save(null, changed.revision)).toBe(false);
+  expect((await store.getLatestRelease())?.versionCode).toBe(99);
 });

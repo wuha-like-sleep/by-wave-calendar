@@ -108,6 +108,7 @@
 
   <!-- 检查结果 -->
   <div id="status-box" class="hidden">
+    <p id="status-incomplete" class="hidden rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800"><%= t("adminUpdate.retrySetup") %></p>
     <div id="status-up-to-date" class="hidden rounded-lg border border-emerald-200 bg-emerald-50 p-4 text-sm">
       <div class="flex items-center gap-2 text-emerald-800 font-medium">
         <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12l5 5L20 7"/></svg>
@@ -136,10 +137,10 @@
         <summary class="cursor-pointer text-xs text-brand-700 hover:text-brand-800 font-medium"><%= t("adminUpdate.status.commitLog") %></summary>
         <ul id="new-commits" class="mt-2 space-y-1.5"></ul>
       </details>
-      <div id="dirty-line" class="mt-3 hidden rounded-md bg-amber-50 border border-amber-200 p-2.5 text-xs text-amber-800">
-        <%- t("adminUpdate.status.dirty") %>
-        <pre id="local-changes" class="mt-2 max-h-36 overflow-auto whitespace-pre-wrap break-words font-mono"></pre>
-      </div>
+    </div>
+    <div id="dirty-line" class="mt-3 hidden rounded-md bg-amber-50 border border-amber-200 p-2.5 text-xs text-amber-800">
+      <%- t("adminUpdate.status.dirty") %>
+      <pre id="local-changes" class="mt-2 max-h-36 overflow-auto whitespace-pre-wrap break-words font-mono"></pre>
     </div>
   </div>
 
@@ -495,7 +496,14 @@ JSON.stringify({
       statusBox.classList.remove('hidden');
       const upBox = document.getElementById('status-up-to-date');
       const behindBox = document.getElementById('status-behind');
-      if (s.behind === 0) {
+      const incomplete = s.setupPending && s.behind === 0;
+      document.getElementById('status-incomplete').classList.toggle('hidden', !incomplete);
+      if (incomplete) {
+        upBox.classList.add('hidden');
+        behindBox.classList.add('hidden');
+        applyBtn.textContent = BWC_I18N.applyRetry;
+        applyBtn.disabled = false;
+      } else if (s.behind === 0) {
         upBox.classList.remove('hidden');
         behindBox.classList.add('hidden');
         document.getElementById('cur-sha-up').textContent = s.currentSha;

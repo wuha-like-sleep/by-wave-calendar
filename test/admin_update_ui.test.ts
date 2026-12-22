@@ -9,7 +9,7 @@ const template = readFileSync("src/views/admin/update.ejs", "utf8")
 let page: JSDOM;
 afterEach(() => page?.window.close());
 
-function mount(stream: string) {
+function mount(stream: string, setupPending = false) {
   const html = ejs.render(template, {
     t: makeT("zh-CN"), remote: "origin", branch: "main", pkgVersion: "1", nodeVersion: "22",
     uptimeSeconds: 60, hasGitee: true, hasGithub: true, pm2Name: "test", cspNonce: "n", csrfToken: "test",
@@ -25,7 +25,7 @@ function mount(stream: string) {
         const remote = new URLSearchParams(String(options?.body)).get("remote");
         requests.push([String(url), remote]);
         if (url === "/admin/update/check") return Response.json({ ok: true, status: {
-          remote, behind: 1, currentSha: "123", remoteSha: "456", newCommits: [],
+          remote, behind: setupPending ? 0 : 1, setupPending, currentSha: "123", remoteSha: setupPending ? "123" : "456", newCommits: [],
           hasLocalChanges: true, localChanges: ["M <example>"],
         } });
         if (url === "/admin/update/apply-stream") return new Response(stream);
@@ -42,6 +42,14 @@ function mount(stream: string) {
   }
   return { doc, button, requests, check };
 }
+
+it("安装中断但 Git 已拉到最新时仍可重试，继续提示未提交的本地改动", async () => {
+  const { doc, check } = mount("", true);
+  await check();
+  expect(doc.getElementById("status-up-to-date")!.classList.contains("hidden")).toBe(true);
+  expect(doc.getElementById("status-incomplete")!.classList.contains("hidden")).toBe(false);
+  expect(doc.getElementById("dirty-line")!.closest(".hidden")).toBeNull();
+});
 
 it("切换仓库必须重新检查，进度断流后可以重试且不会重启", async () => {
   const { doc, button, requests, check } = mount('data: {"type":"start","step":"build","index":0,"total":1}\n\n');

@@ -9,7 +9,17 @@
 <%# During a rolling update, older workers can still render the new template.
     Keep the release links available until those workers restart. %>
 <%
-  const installers = typeof desktopDownloads === "undefined" ? [] : desktopDownloads;
+  const installers = typeof desktopDownloads !== "undefined" ? desktopDownloads : [
+    ["mac", "macOS · Apple Silicon", "Mac", t("download.desktop.mac")],
+    ["macIntel", "macOS · Intel", "MacIntel", t("download.desktop.mac")],
+    ["win", "Windows", "Win", t("download.desktop.win")],
+    ["linux", "Linux", "Linux", t("download.desktop.linux")],
+  ].map(([platform, label, suffix, action]) => {
+    const value = key => locals["desktop" + suffix + key] || "";
+    return { platform, label, action,
+      url: value("Url"), alternate: value("AltUrl"), mirror: value("MirrorUrl"),
+      size: value("Size"), sha256: value("Sha256") };
+  }).filter(item => item.url);
   const hasMac = installers.some(item => item.platform === "mac" || item.platform === "macIntel");
 %>
 <!-- ============ Hero ============ -->

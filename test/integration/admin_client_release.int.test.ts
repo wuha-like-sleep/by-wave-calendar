@@ -161,6 +161,21 @@ describe("后台能覆盖客户端更新清单", () => {
     expect(live.name).toBe("9.9.9");
   });
 
+  it("缺少下载校验值、文件大小错误或版本范围无效时不能替换正式清单", async () => {
+    const admin = await makeUser("admin@example.com", { isAdmin: true });
+    const s = await loginAs(admin.id);
+    const before = await liveVersion();
+    for (const patch of [{ sizeBytes: 0 }, { sha256: "" }, { minSupportedVersionCode: 100 }]) {
+      const res = await app.inject({
+        method: "POST", url: "/admin/client-release/android",
+        headers: { cookie: s.cookie, "content-type": FORM_CT },
+        payload: formBody({ manifest: JSON.stringify({ ...JSON.parse(GOOD), ...patch }), _csrf: s.csrf }),
+      });
+      expect(redirectFlash(res).error).toBeTruthy();
+      expect(await liveVersion()).toEqual(before);
+    }
+  });
+
   it("不是合法 JSON：不保存，公开接口不受影响", async () => {
     const admin = await makeUser("admin@example.com", { isAdmin: true });
     const s = await loginAs(admin.id);

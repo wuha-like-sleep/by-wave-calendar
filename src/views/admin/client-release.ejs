@@ -217,9 +217,7 @@
         <textarea name="manifest" rows="8" required spellcheck="false"
                   class="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-xs
                          focus:border-brand-500 focus:ring-1 focus:ring-brand-500"
-                  placeholder='<%= p.platform === "android"
-                    ? "{\n  \"versionCode\": 21,\n  \"versionName\": \"0.12.0\",\n  \"downloadUrl\": \"https://…/app.apk\",\n  \"sha256\": \"…\",\n  \"sizeBytes\": 24921268\n}"
-                    : "{\n  \"versionCode\": 24,\n  \"versionName\": \"1.1.1\",\n  \"assets\": {\n    \"mac\": { \"downloadUrl\": \"https://…\", \"sha256\": \"…\", \"sizeBytes\": 0 }\n  }\n}" %>'><%= p.overrideRaw || '' %></textarea>
+                  placeholder="<%= p.committed ? JSON.stringify(p.committed, null, 2) : t('adminClientRelease.manifest.label') %>"><%= p.overrideRaw || '' %></textarea>
       </label>
       <p class="text-xs text-slate-500"><%= t("adminClientRelease.manifest.note") %></p>
       <div class="flex flex-wrap gap-2">
