@@ -537,8 +537,8 @@
 
 // App updates
 "appUpdate.title" = "App updates";
-"announcement.defaultTitle" = "A new version is available";
-"announcement.updateNow" = "Update now";
+"announcement.defaultTitle" = "Version announcement";
+"announcement.updateNow" = "Check updates";
 "announcement.newVersion" = "Version %@ is available";
 "appUpdate.check" = "Check for updates";
 "appUpdate.checking" = "Checking for updates…";
@@ -823,3 +823,30 @@
 "event.timezone.invalidLocalDate" = "This local date or time does not exist in the selected time zone. Choose another date or time.";
 
 "event.source.localTimes" = "Event local time · %@";
+
+// Installed build, verified environment and public storefront are separate.
+"appUpdate.installed" = "Installed app";
+"appUpdate.versionBuild" = "Version %@ · Build %@";
+"appUpdate.publicStore" = "Public App Store release";
+"appUpdate.storefront" = "Apple account storefront: %@";
+"appUpdate.publicNewer" = "The public version number is newer. Open the App Store to see the available action.";
+"appUpdate.publicSame" = "The installed and public version numbers match. This does not compare TestFlight builds.";
+"appUpdate.publicOlder" = "The installed version number is ahead of the public release. Check TestFlight for beta updates.";
+"appUpdate.publicOnly" = "This checks public releases only, not builds in review or TestFlight.";
+"appUpdate.releaseNotes" = "Release notes";
+"appUpdate.testFlightHelp" = "The beta versions and builds you can install are shown in TestFlight for your account. A public store lookup does not check for beta updates.";
+"appUpdate.unknownStorefront" = "Your Apple account storefront could not be confirmed. Open the App Store, or sign in to the store and try again.";
+"appUpdate.environment.appStore" = "App Store · Verified by Apple";
+"appUpdate.environment.appStoreHelp" = "Apple verified the production environment of this app transaction.";
+"appUpdate.environment.sandbox" = "Sandbox · Verified by Apple";
+"appUpdate.environment.sandboxHelp" = "Apple verified a sandbox environment. TestFlight and some development installations use this environment.";
+"appUpdate.environment.xcode" = "Xcode test environment";
+"appUpdate.environment.xcodeHelp" = "This installation uses the Xcode StoreKit testing environment.";
+"appUpdate.environment.development" = "Development / simulator build";
+"appUpdate.environment.developmentHelp" = "This build is for development or simulator testing and does not establish store update availability.";
+"appUpdate.environment.sandboxHint" = "Possible test environment · Unverified";
+"appUpdate.environment.sandboxHintHelp" = "The receipt name suggests a sandbox environment but does not confirm a TestFlight installation.";
+"appUpdate.environment.unknown" = "Distribution environment unknown";
+"appUpdate.environment.unknownHelp" = "A verified Apple app transaction was not available. Check the App Store or TestFlight according to where you installed the app.";
+
+"announcement.sourceLink" = "Announcement link";

@@ -1,87 +1,102 @@
 import SwiftUI
-
-private struct StoreLookup: Decodable { let results: [StoreRelease] }
-private struct StoreRelease: Decodable {
-    let trackId: Int
-    let bundleId: String
-    let version: String
-    let releaseNotes: String?
-}
+import StoreKit
 
 struct AppUpdateView: View {
     @Environment(\.openURL) private var openURL
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var checking = false
-    @State private var release: StoreRelease?
-    @State private var message: String?
+    @StateObject private var model: AppUpdateModel
     @State private var checkID = UUID()
-    private let storeURL = URL(string: "https://apps.apple.com/app/id6772655143")!
-    private let testFlightURL = URL(string: "https://testflight.apple.com/join/rkM3hkpX")!
-    private var beta: Bool { Bundle.main.appStoreReceiptURL?.lastPathComponent == "sandboxReceipt" }
-    private var newer: Bool { release.map { $0.version.compare(PairingService.appVersion, options: .numeric) == .orderedDescending } ?? false }
+    @MainActor init(model: AppUpdateModel? = nil) {
+        _model = StateObject(wrappedValue: model ?? AppUpdateModel())
+    }
+
     private func t(_ key: String) -> String { ("appUpdate." + key).loc }
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 24) {
-                Image("BrandIcon").resizable().scaledToFit().frame(width: 92, height: 92)
-                    .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-                    .shadow(color: .black.opacity(0.08), radius: 18, y: 8)
-                VStack(spacing: 8) {
-                    Text("ByWave Calendar").font(.title2.bold())
-                    Text("v\(PairingService.appVersion) (\(SettingsView.buildNumber))").font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+            VStack(spacing: 20) {
+                Image("BrandIcon").resizable().scaledToFit().frame(width: 80, height: 80)
+                    .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                    .shadow(color: .black.opacity(0.08), radius: 16, y: 6)
+                    .accessibilityHidden(true)
+                Text("ByWave Calendar").font(.title2.bold())
+                card {
+                    Label(t("installed"), systemImage: "iphone").font(.headline)
+                    Text(String(format: t("versionBuild"), model.installed.version, model.installed.build))
+                        .font(.title3.monospacedDigit()).accessibilityIdentifier("appUpdate.installedVersion")
+                    Text(model.environment.localizationKey.loc).font(.callout)
+                        .accessibilityIdentifier("appUpdate.environment")
+                    Text((model.environment.localizationKey + "Help").loc)
+                        .font(.footnote).foregroundStyle(.secondary)
                 }
-                VStack(alignment: .leading, spacing: 16) {
-                    HStack(spacing: 12) {
-                        if checking { ProgressView() }
-                        else { Image(systemName: newer ? "arrow.down.circle.fill" : "checkmark.shield.fill").foregroundStyle(Theme.brandStart).font(.title2) }
-                        Text(t(checking ? "checking" : beta ? "title" : newer ? "available" : release != nil ? "current" : "title")).font(.headline)
+                card {
+                    HStack {
+                        Label(t("publicStore"), systemImage: "app.badge").font(.headline)
                         Spacer()
+                        if model.status.isChecking { ProgressView() }
                     }
-                    if let message { Text(message).foregroundStyle(.secondary).font(.callout) }
-                    if let release {
-                        Text(t("storeVersion") + " · " + release.version).font(.callout.monospacedDigit())
-                        if let notes = release.releaseNotes, !notes.isEmpty { Text(notes).font(.callout).textSelection(.enabled) }
+                    if let country = model.country {
+                        let region = Locale.current.localizedString(forRegionCode: country.uppercased()) ?? country.uppercased()
+                        Text(String(format: t("storefront"), region)).font(.caption).foregroundStyle(.secondary)
                     }
-                    Text(t(beta ? "betaHelp" : "help")).font(.footnote).foregroundStyle(.secondary)
-                    Button { openURL(beta ? testFlightURL : storeURL) } label: {
-                        Label(t(beta ? "testFlight" : "openStore"), systemImage: "arrow.down.circle")
-                            .frame(maxWidth: .infinity).padding(.vertical, 5)
+                    if let release = model.status.release {
+                        Text(t("storeVersion") + " · " + release.version)
+                            .font(.title3.monospacedDigit()).accessibilityIdentifier("appUpdate.publicVersion")
+                        Text(model.comparison.localizationKey.loc).font(.callout)
+                        if let notes = release.releaseNotes, !notes.isEmpty {
+                            DisclosureGroup(t("releaseNotes")) {
+                                Text(notes).font(.callout).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                        }
+                    } else {
+                        Text(statusMessage).font(.callout).foregroundStyle(.secondary)
+                    }
+                    Text(t("publicOnly")).font(.footnote).foregroundStyle(.secondary)
+                    Button { openURL(model.storeURL) } label: {
+                        Label(t("openStore"), systemImage: "arrow.up.forward.app").frame(maxWidth: .infinity)
                     }.buttonStyle(.borderedProminent)
-                    Button { checkID = UUID() } label: { Text(t("check")).frame(maxWidth: .infinity) }
-                        .buttonStyle(.bordered).disabled(checking)
-                    if !beta { Button(t("testFlight")) { openURL(testFlightURL) }.frame(maxWidth: .infinity) }
+                    Button { checkID = UUID() } label: {
+                        Text(t("check")).frame(maxWidth: .infinity)
+                    }.buttonStyle(.bordered).disabled(model.status.isChecking)
                 }
-                .padding(22).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                card {
+                    Label("TestFlight", systemImage: "airplane").font(.headline)
+                    Text(t("testFlightHelp")).font(.callout).foregroundStyle(.secondary)
+                    Button { openURL(AppUpdatePolicy.testFlightURL) } label: {
+                        Label(t("testFlight"), systemImage: "arrow.up.forward.app").frame(maxWidth: .infinity)
+                    }.buttonStyle(.bordered)
+                }
             }
-            .frame(maxWidth: 640).padding(24).frame(maxWidth: .infinity)
+            .frame(maxWidth: 640).padding(20).frame(maxWidth: .infinity)
         }
         .navigationTitle(t("title")).navigationBarTitleDisplayMode(.inline)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: checking)
-        .task(id: checkID) { await check() }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: model.status.isChecking)
+        .task(id: checkID) { await model.check() }
+        .task {
+            for await _ in Storefront.updates {
+                guard !Task.isCancelled else { return }
+                checkID = UUID()
+            }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { checkID = UUID() }
+        }
     }
 
-    @MainActor private func check() async {
-        checking = true; message = nil
-        defer { checking = false }
-        do {
-            var url = URLComponents(string: "https://itunes.apple.com/lookup")!
-            let country = Locale.current.region?.identifier.lowercased() ?? "us"
-            url.queryItems = [URLQueryItem(name: "id", value: "6772655143"), URLQueryItem(name: "country", value: country)]
-            var request = URLRequest(url: url.url!, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
-            request.setValue("application/json", forHTTPHeaderField: "Accept")
-            let (data, response) = try await URLSession.shared.data(for: request)
-            guard !Task.isCancelled else { return }
-            guard (response as? HTTPURLResponse)?.statusCode == 200, data.count <= 2_000_000 else { throw URLError(.badServerResponse) }
-            let lookup = try JSONDecoder().decode(StoreLookup.self, from: data)
-            guard let found = lookup.results.first(where: { $0.trackId == 6772655143 && $0.bundleId == Bundle.main.bundleIdentifier }),
-                  found.version.range(of: "^[0-9]+(\\.[0-9]+){0,3}$", options: .regularExpression) != nil else {
-                release = nil; message = t("unavailable"); return
-            }
-            release = found
-        } catch {
-            guard !Task.isCancelled else { return }
-            release = nil; message = t("failed")
+    private var statusMessage: String {
+        switch model.status {
+        case .idle, .checking: return t("checking")
+        case .unavailable: return t("unavailable")
+        case .failed: return t("failed")
+        case .unknownStorefront: return t("unknownStorefront")
+        case .release: return ""
         }
+    }
+
+    private func card<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 14, content: content)
+            .frame(maxWidth: .infinity, alignment: .leading).padding(20)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
     }
 }

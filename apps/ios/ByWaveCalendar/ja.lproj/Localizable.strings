@@ -537,8 +537,8 @@
 
 // App updates
 "appUpdate.title" = "アプリのアップデート";
-"announcement.defaultTitle" = "新しいバージョンがあります";
-"announcement.updateNow" = "今すぐ更新";
+"announcement.defaultTitle" = "バージョンのお知らせ";
+"announcement.updateNow" = "更新を確認";
 "announcement.newVersion" = "バージョン %@ があります";
 "appUpdate.check" = "アップデートを確認";
 "appUpdate.checking" = "確認中…";
@@ -823,3 +823,30 @@
 "event.timezone.invalidLocalDate" = "選択したタイムゾーンには、この現地の日付または時刻が存在しません。別の日付または時刻を選択してください。";
 
 "event.source.localTimes" = "予定の現地時刻 · %@";
+
+// Installed build, verified environment and public storefront are separate.
+"appUpdate.installed" = "インストール済み";
+"appUpdate.versionBuild" = "バージョン %@ · ビルド %@";
+"appUpdate.publicStore" = "App Store の公開版";
+"appUpdate.storefront" = "Apple アカウントのストア：%@";
+"appUpdate.publicNewer" = "公開版のバージョン番号が新しくなっています。App Store で利用可能な操作をご確認ください。";
+"appUpdate.publicSame" = "インストール済みと公開版のバージョン番号は同じです。TestFlight のビルドが同じとは限りません。";
+"appUpdate.publicOlder" = "インストール済みのバージョン番号は公開版より新しいものです。ベータ版の更新は TestFlight でご確認ください。";
+"appUpdate.publicOnly" = "公開版のみを確認します。審査中や TestFlight のビルドは含みません。";
+"appUpdate.releaseNotes" = "リリースノート";
+"appUpdate.testFlightHelp" = "インストール可能なベータ版とビルドは、ご自身のアカウントの TestFlight に表示されます。公開ストアの検索ではベータ版の更新は確認できません。";
+"appUpdate.unknownStorefront" = "Apple アカウントのストア地域を確認できませんでした。App Store を開くか、ストアにサインインして再試行してください。";
+"appUpdate.environment.appStore" = "App Store · Apple 検証済み";
+"appUpdate.environment.appStoreHelp" = "Apple がこのアプリ取引の本番ストア環境を検証しました。";
+"appUpdate.environment.sandbox" = "サンドボックス · Apple 検証済み";
+"appUpdate.environment.sandboxHelp" = "Apple がサンドボックス環境を検証しました。TestFlight と一部の開発用インストールで使用されます。";
+"appUpdate.environment.xcode" = "Xcode テスト環境";
+"appUpdate.environment.xcodeHelp" = "このインストールは Xcode の StoreKit テスト環境を使用しています。";
+"appUpdate.environment.development" = "開発 / シミュレータ用ビルド";
+"appUpdate.environment.developmentHelp" = "開発やシミュレータのテスト用ビルドです。ストアの更新可否は判断できません。";
+"appUpdate.environment.sandboxHint" = "テスト環境の可能性 · 未検証";
+"appUpdate.environment.sandboxHintHelp" = "レシート名はサンドボックスを示しますが、TestFlight からのインストールとは断定できません。";
+"appUpdate.environment.unknown" = "配布環境は不明";
+"appUpdate.environment.unknownHelp" = "検証済みの Apple アプリ取引を取得できませんでした。インストール元に応じて App Store または TestFlight をご確認ください。";
+
+"announcement.sourceLink" = "お知らせのリンク";

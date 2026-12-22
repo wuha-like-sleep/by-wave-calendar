@@ -68,6 +68,7 @@
 		1F0001000000000000000B01 /* AllDayDates.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B0001000000000000000B01 /* AllDayDates.swift */; };
 		1F0001000000000000000D91 /* CalendarDisplayDates.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B0001000000000000000D91 /* CalendarDisplayDates.swift */; };
 		1F0001000000000000000D90 /* CalendarNavigationLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B0001000000000000000D90 /* CalendarNavigationLayout.swift */; };
+		1F0001000000000000000E33 /* AppUpdateStatus.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B0001000000000000000E33 /* AppUpdateStatus.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -141,6 +142,7 @@
 		E5E1F0652FCB3E4100ECC51B /* fr */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = fr; path = fr.lproj/Localizable.strings; sourceTree = "<group>"; };
 		E5E1F0662FCB3E4300ECC51B /* de */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = de; path = de.lproj/Localizable.strings; sourceTree = "<group>"; };
 		E5E1F0672FCB3E4500ECC51B /* ja */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ja; path = ja.lproj/Localizable.strings; sourceTree = "<group>"; };
+		1B0001000000000000000E33 /* AppUpdateStatus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppUpdateStatus.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -173,6 +175,7 @@
 				1B000100000000000000001E /* Profile.swift */,
 				1B0001000000000000000023 /* ServerCapabilities.swift */,
 				1B0001000000000000000025 /* DateFormatters.swift */,
+				1B0001000000000000000E33 /* AppUpdateStatus.swift */,
 				1B00010000000000000000D4 /* LunarDate.swift */,
 				1B0001000000000000000B01 /* AllDayDates.swift */,
 				1B0001000000000000000D91 /* CalendarDisplayDates.swift */,
@@ -406,6 +409,7 @@
 				1F0001000000000000000024 /* AttendeesPage.swift in Sources */,
 				1F00010000000000000000A7 /* InvitationsView.swift in Sources */,
 				1F0001000000000000000025 /* DateFormatters.swift in Sources */,
+				1F0001000000000000000E33 /* AppUpdateStatus.swift in Sources */,
 				1F00010000000000000000D4 /* LunarDate.swift in Sources */,
 				1F0001000000000000000B01 /* AllDayDates.swift in Sources */,
 				1F0001000000000000000D91 /* CalendarDisplayDates.swift in Sources */,
@@ -572,7 +576,7 @@
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
 				CODE_SIGN_ENTITLEMENTS = ByWaveCalendar/ByWaveCalendar.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 32;
+				CURRENT_PROJECT_VERSION = 33;
 				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = NO;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -590,7 +594,7 @@
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
-				MARKETING_VERSION = 1.8.2;
+				MARKETING_VERSION = 1.8.3;
 				PRODUCT_BUNDLE_IDENTIFIER = cn.bywave.calendar;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTS_MACCATALYST = YES;
@@ -608,7 +612,7 @@
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
 				CODE_SIGN_ENTITLEMENTS = ByWaveCalendar/ByWaveCalendar.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 32;
+				CURRENT_PROJECT_VERSION = 33;
 				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = NO;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -626,7 +630,7 @@
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
-				MARKETING_VERSION = 1.8.2;
+				MARKETING_VERSION = 1.8.3;
 				PRODUCT_BUNDLE_IDENTIFIER = cn.bywave.calendar;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTS_MACCATALYST = YES;

@@ -537,8 +537,8 @@
 
 // App updates
 "appUpdate.title" = "앱 업데이트";
-"announcement.defaultTitle" = "새 버전이 있습니다";
-"announcement.updateNow" = "지금 업데이트";
+"announcement.defaultTitle" = "버전 안내";
+"announcement.updateNow" = "업데이트 확인";
 "announcement.newVersion" = "버전 %@ 사용 가능";
 "appUpdate.check" = "업데이트 확인";
 "appUpdate.checking" = "확인 중…";
@@ -823,3 +823,30 @@
 "event.timezone.invalidLocalDate" = "선택한 시간대에 이 현지 날짜나 시간이 존재하지 않습니다. 다른 날짜나 시간을 선택하세요.";
 
 "event.source.localTimes" = "일정 현지 시간 · %@";
+
+// Installed build, verified environment and public storefront are separate.
+"appUpdate.installed" = "설치된 앱";
+"appUpdate.versionBuild" = "버전 %@ · 빌드 %@";
+"appUpdate.publicStore" = "공개 App Store 버전";
+"appUpdate.storefront" = "Apple 계정 스토어: %@";
+"appUpdate.publicNewer" = "공개 버전 번호가 더 높습니다. App Store에서 가능한 작업을 확인하세요.";
+"appUpdate.publicSame" = "설치된 버전과 공개 버전 번호가 같습니다. TestFlight 빌드가 같다는 뜻은 아닙니다.";
+"appUpdate.publicOlder" = "설치된 버전 번호가 공개 버전보다 높습니다. 베타 업데이트는 TestFlight에서 확인하세요.";
+"appUpdate.publicOnly" = "공개 버전만 확인하며 심사 중이거나 TestFlight의 빌드는 포함하지 않습니다.";
+"appUpdate.releaseNotes" = "릴리스 노트";
+"appUpdate.testFlightHelp" = "설치할 수 있는 베타 버전과 빌드는 본인 계정의 TestFlight에 표시됩니다. 공개 스토어 조회는 베타 업데이트를 확인하지 않습니다.";
+"appUpdate.unknownStorefront" = "Apple 계정의 스토어 지역을 확인할 수 없습니다. App Store를 열거나 스토어에 로그인한 후 다시 시도하세요.";
+"appUpdate.environment.appStore" = "App Store · Apple 검증 완료";
+"appUpdate.environment.appStoreHelp" = "Apple이 이 앱 거래의 정식 스토어 환경을 검증했습니다.";
+"appUpdate.environment.sandbox" = "샌드박스 · Apple 검증 완료";
+"appUpdate.environment.sandboxHelp" = "Apple이 샌드박스 환경을 검증했습니다. TestFlight와 일부 개발 설치에서 이 환경을 사용합니다.";
+"appUpdate.environment.xcode" = "Xcode 테스트 환경";
+"appUpdate.environment.xcodeHelp" = "이 설치는 Xcode의 StoreKit 테스트 환경을 사용합니다.";
+"appUpdate.environment.development" = "개발 / 시뮬레이터 빌드";
+"appUpdate.environment.developmentHelp" = "개발 또는 시뮬레이터 테스트용 빌드이므로 스토어 업데이트 여부를 판단할 수 없습니다.";
+"appUpdate.environment.sandboxHint" = "테스트 환경일 수 있음 · 미검증";
+"appUpdate.environment.sandboxHintHelp" = "영수증 이름은 샌드박스 환경을 나타내지만 TestFlight 설치임을 확인하지는 못합니다.";
+"appUpdate.environment.unknown" = "배포 환경 확인 안 됨";
+"appUpdate.environment.unknownHelp" = "검증된 Apple 앱 거래를 가져오지 못했습니다. 설치 출처에 따라 App Store 또는 TestFlight를 확인하세요.";
+
+"announcement.sourceLink" = "안내 링크";

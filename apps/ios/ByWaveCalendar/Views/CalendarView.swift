@@ -1602,7 +1602,7 @@ private struct AccountNoticeBanner: View {
 private struct AnnouncementBanner: View {
     let announcement: IosAnnouncement
     let onDismiss: () -> Void
-    @Environment(\.openURL) private var openURL
+    @State private var showUpdate = false
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
@@ -1619,13 +1619,18 @@ private struct AnnouncementBanner: View {
                         .foregroundStyle(.secondary)
                 }
                 Button {
-                    openURL(announcement.effectiveStoreURL)
+                    showUpdate = true
                 } label: {
                     Text("announcement.updateNow".loc)
                         .font(.footnote.weight(.semibold))
                 }
                 .buttonStyle(.plain)
+                .sheet(isPresented: $showUpdate) { NavigationStack { AppUpdateView() } }
                 .padding(.top, 2)
+                if let link = announcement.explicitLink {
+                    Link("announcement.sourceLink".loc, destination: link)
+                        .font(.caption).padding(.top, 2)
+                }
             }
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityElement(children: .combine)

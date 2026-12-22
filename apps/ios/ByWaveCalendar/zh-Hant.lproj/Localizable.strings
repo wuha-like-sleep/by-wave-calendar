@@ -538,8 +538,8 @@
 
 // App updates
 "appUpdate.title" = "應用程式更新";
-"announcement.defaultTitle" = "新版本已發布";
-"announcement.updateNow" = "去更新";
+"announcement.defaultTitle" = "版本公告";
+"announcement.updateNow" = "查看更新";
 "announcement.newVersion" = "版本 %@ 已發布";
 "appUpdate.check" = "檢查更新";
 "appUpdate.checking" = "正在檢查更新…";
@@ -824,3 +824,30 @@
 "event.timezone.invalidLocalDate" = "所選時區中不存在這個當地日期或時間，請選擇其他日期或時間。";
 
 "event.source.localTimes" = "活動當地時間 · %@";
+
+// Installed build, verified environment and public storefront are separate.
+"appUpdate.installed" = "已安裝";
+"appUpdate.versionBuild" = "版本 %@ · 組建 %@";
+"appUpdate.publicStore" = "公開 App Store 版本";
+"appUpdate.storefront" = "Apple 帳號商店：%@";
+"appUpdate.publicNewer" = "公開商店版本號高於目前安裝版本，請開啟 App Store 查看可用操作。";
+"appUpdate.publicSame" = "已安裝版本號與公開商店相同；這不代表 TestFlight 組建相同。";
+"appUpdate.publicOlder" = "目前安裝版本號高於公開商店版本。測試版更新請查看 TestFlight。";
+"appUpdate.publicOnly" = "這裡只查詢公開版本，不包含送審中或 TestFlight 的組建。";
+"appUpdate.releaseNotes" = "版本說明";
+"appUpdate.testFlightHelp" = "可安裝的測試版本與組建號，以你帳號在 TestFlight 中顯示為準；公開商店查詢不代表測試版更新結果。";
+"appUpdate.unknownStorefront" = "無法確認 Apple 帳號的商店地區。請開啟 App Store 查看，或登入商店後重試。";
+"appUpdate.environment.appStore" = "App Store · Apple 已驗證";
+"appUpdate.environment.appStoreHelp" = "Apple 已驗證此應用程式交易的正式商店環境。";
+"appUpdate.environment.sandbox" = "沙盒 · Apple 已驗證";
+"appUpdate.environment.sandboxHelp" = "Apple 已驗證沙盒環境；TestFlight 與部分開發安裝都可能使用此環境。";
+"appUpdate.environment.xcode" = "Xcode 測試環境";
+"appUpdate.environment.xcodeHelp" = "此安裝使用 Xcode 的 StoreKit 測試環境。";
+"appUpdate.environment.development" = "開發 / 模擬器組建";
+"appUpdate.environment.developmentHelp" = "此組建用於開發或模擬器測試，不能據此判斷商店更新。";
+"appUpdate.environment.sandboxHint" = "可能是測試環境 · 未驗證";
+"appUpdate.environment.sandboxHintHelp" = "收據名稱提示沙盒環境，但不足以確認來自 TestFlight。";
+"appUpdate.environment.unknown" = "發佈環境未確認";
+"appUpdate.environment.unknownHelp" = "未取得可驗證的 Apple 應用程式交易。請依實際安裝來源在 App Store 或 TestFlight 中查看。";
+
+"announcement.sourceLink" = "公告連結";
