@@ -10,21 +10,24 @@
       "downloadUrl": "https://github.com/wuha-like-sleep/by-wave-calendar/releases/download/desktop-v1.4.1/ByWaveCalendar-1.4.1-arm64-signed.dmg",
       "url": "https://github.com/wuha-like-sleep/by-wave-calendar/releases/download/desktop-v1.4.1/ByWaveCalendar-1.4.1-arm64-signed.dmg",
       "sha256": "2f38a694d6cc28951d90a69b4166f28fadd6da11fe6c5ab40b41a7b9d7073a32",
-      "sizeBytes": 97285079
+      "sizeBytes": 97285079,
+      "mirrorUrl": "https://gitee.com/zhaorunsen/by-wave-calendar/releases/download/desktop-v1.4.1/ByWaveCalendar-1.4.1-arm64-signed.dmg"
     },
     "macIntel": {
       "filename": "ByWaveCalendar-1.4.1-x64-signed.dmg",
       "downloadUrl": "https://github.com/wuha-like-sleep/by-wave-calendar/releases/download/desktop-v1.4.1/ByWaveCalendar-1.4.1-x64-signed.dmg",
       "url": "https://github.com/wuha-like-sleep/by-wave-calendar/releases/download/desktop-v1.4.1/ByWaveCalendar-1.4.1-x64-signed.dmg",
       "sha256": "2861e1d26589acefdd38f97e432d39fdd866c40982e0f96f9e6a8daf7665e9b5",
-      "sizeBytes": 99442334
+      "sizeBytes": 99442334,
+      "mirrorUrl": "https://gitee.com/zhaorunsen/by-wave-calendar/releases/download/desktop-v1.4.1/ByWaveCalendar-1.4.1-x64-signed.dmg"
     },
     "win": {
       "filename": "ByWaveCalendar-1.4.1-x64.msi",
       "downloadUrl": "https://github.com/wuha-like-sleep/by-wave-calendar/releases/download/desktop-v1.4.1/ByWaveCalendar-1.4.1-x64.msi",
       "url": "https://github.com/wuha-like-sleep/by-wave-calendar/releases/download/desktop-v1.4.1/ByWaveCalendar-1.4.1-x64.msi",
       "sha256": "f57f22bbc5004fa70269e45abe7aa8f691674f26a79e1986a85b6adb28403b44",
-      "sizeBytes": 104066078
+      "sizeBytes": 104066078,
+      "mirrorUrl": "https://gitee.com/zhaorunsen/by-wave-calendar/releases/download/desktop-v1.4.1/ByWaveCalendar-1.4.1-x64.msi"
     }
   }
 }
