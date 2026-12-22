@@ -18,6 +18,11 @@ from urllib.parse import quote, quote_plus, urlsplit
 GITHUB_REPO = "wuha-like-sleep/by-wave-calendar"
 GITEE_REPO = "zhaorunsen/by-wave-calendar"
 GITEE_ASSET_LIMIT = 100 * 1024 * 1024
+DEFAULT_ATTACHMENT_QUOTA = 1024 ** 3
+
+
+class UploadInterrupted(RuntimeError):
+    """The connection ended before the server acknowledged the file."""
 
 
 def gitee_connection_options():
@@ -95,8 +100,10 @@ def api(service, method, path, data=None, file=None):
                                 stdout=subprocess.PIPE, stderr=None if file else subprocess.PIPE)
         if result.returncode or not result.stdout.isdigit() or not 200 <= int(result.stdout) < 300:
             detail = api_error_detail(response)
-            raise RuntimeError(f"{service} {method} failed (curl {result.returncode}, HTTP {result.stdout[:3]})"
-                               + (f"; provider detail={detail}" if detail else ""))
+            interrupted = file and result.returncode in (28, 56) and result.stdout == "000"
+            error = UploadInterrupted if interrupted else RuntimeError
+            raise error(f"{service} {method} failed (curl {result.returncode}, HTTP {result.stdout[:3]})"
+                        + (f"; provider detail={detail}" if detail else ""))
         return json.loads(response.read_text(encoding="utf-8"))
 
 
@@ -163,7 +170,89 @@ def parse_checksums(text, names, checksum_name="SHA256SUMS.txt"):
     return checksums
 
 
-def mirror(tag, check_only=False):
+def gitee_releases():
+    page = 1
+    seen = set()
+    while True:
+        rows = get("gitee", "/releases?per_page=100" + (f"&page={page}" if page > 1 else ""))
+        if not isinstance(rows, list):
+            raise ValueError("Invalid Gitee release inventory")
+        for row in rows:
+            release_id = int(row["id"])
+            if release_id in seen:
+                raise ValueError("Repeated Gitee release in inventory; retry the preflight")
+            seen.add(release_id)
+            yield row
+        if len(rows) < 100:
+            return
+        page += 1
+
+
+def check_attachment_quota(tag, assets, names):
+    limit = int(os.environ.get("GITEE_ATTACHMENT_LIMIT_BYTES") or DEFAULT_ATTACHMENT_QUOTA)
+    if limit <= 0:
+        raise ValueError("GITEE_ATTACHMENT_LIMIT_BYTES must be positive")
+    used, remaining, match = 0, set(names), None
+    for release in gitee_releases():
+        target = release["tag_name"] == tag
+        if target:
+            if match is not None:
+                raise ValueError("Duplicate Gitee release tag")
+            match = release
+        # Release summaries omit sizes. Read the attachments for each tag,
+        # including prereleases and files left by interrupted transfers.
+        files = get("gitee", f"/releases/{int(release['id'])}/attach_files")
+        if not isinstance(files, list):
+            raise ValueError("Invalid Gitee attachment inventory")
+        for item in files:
+            size = item["size"]
+            if type(size) is not int or size < 0:
+                raise ValueError("Invalid Gitee attachment size")
+            used += size
+            if target and item["name"] in names:
+                name = item["name"]
+                if name not in remaining or size != assets[name]["size"]:
+                    raise ValueError("Duplicate or conflicting Gitee attachment; refusing to replace files")
+                remaining.remove(name)
+    needed = sum(assets[name]["size"] for name in remaining)
+    print(f"Gitee attachments (bytes): used={used}, additional={needed}, limit={limit}", flush=True)
+    if needed and used + needed > limit:
+        raise ValueError(f"Gitee attachment quota short by {used + needed - limit} bytes; no files changed")
+    return match
+
+
+def ensure_attachment(path, file, size):
+    def find():
+        matches = [a for a in get("gitee", path) if a["name"] == file.name]
+        if len(matches) > 1 or (matches and matches[0]["size"] != size):
+            raise ValueError("Duplicate or conflicting Gitee attachment; refusing to replace files")
+        return matches[0] if matches else None
+
+    existing = find()
+    if existing:
+        return existing
+    start = time.monotonic()
+    for attempt in range(2):
+        print(f"Uploading Gitee attachment: {file.name} ({size} bytes)", flush=True)
+        try:
+            api("gitee", "POST", path, file=file)
+        except UploadInterrupted:
+            # The server may already have stored the file. Never retry an HTTP
+            # rejection, a conflicting attachment or an unconfirmed inventory.
+            time.sleep(15)
+            existing = find()
+            if existing:
+                return existing
+            if attempt or time.monotonic() - start >= 7200:
+                raise
+            continue
+        existing = find()
+        if not existing:
+            raise ValueError("Gitee upload did not return a visible attachment")
+        return existing
+
+
+def mirror(tag, check_only=False, preflight_only=False):
     validate_tag(tag)
     repo = get("github", "")
     if repo.get("private") is not False or repo.get("full_name") != GITHUB_REPO:
@@ -185,6 +274,10 @@ def mirror(tag, check_only=False):
         ref = get("github", "/git/tags/" + ref["sha"])["object"]
     if ref["type"] != "commit" or not re.fullmatch(r"[0-9a-f]{40}", ref["sha"]):
         raise ValueError("Release tag does not resolve to one source commit")
+    if not check_only:
+        match = check_attachment_quota(tag, assets, mirror_names)
+        if preflight_only:
+            return
     with tempfile.TemporaryDirectory(prefix="bywave-mirror-") as temp:
         folder = Path(temp)
         sums = assets["SHA256SUMS.txt"]
@@ -225,8 +318,8 @@ def mirror(tag, check_only=False):
             return
         body = {"tag_name": tag, "name": release["name"], "body": release["body"], "target_commitish": ref["sha"], "prerelease": True}
         for attempt in range(4):
-            existing = get("gitee", "/releases?per_page=100")
-            match = next((r for r in existing if r["tag_name"] == tag), None)
+            if attempt:
+                match = next((r for r in gitee_releases() if r["tag_name"] == tag), None)
             if match is not None:
                 break
             try:
@@ -240,20 +333,8 @@ def mirror(tag, check_only=False):
                 time.sleep(10 * (attempt + 1))
         release_path = "/releases/" + str(int(match["id"]))
         def transfer_one(name):
-            items = get("gitee", release_path + "/attach_files")
-            matches = [a for a in items if a["name"] == name]
-            if len(matches) > 1:
-                raise ValueError("Duplicate Gitee attachment; refusing to replace files")
-            if not matches:
-                # A timed-out POST may have succeeded. A later run rechecks the
-                # remote attachment before retrying; never delete/overwrite it.
-                print(f"Uploading Gitee attachment: {name} ({assets[name]['size']} bytes)", flush=True)
-                api("gitee", "POST", release_path + "/attach_files", file=folder / name)
-                items = get("gitee", release_path + "/attach_files")
-                matches = [a for a in items if a["name"] == name]
-            if len(matches) != 1 or matches[0]["size"] != assets[name]["size"]:
-                raise ValueError("Gitee attachment size mismatch or incomplete upload")
-            download(matches[0]["browser_download_url"], folder / ("verify-" + name), assets[name]["size"], checksums[name])
+            item = ensure_attachment(release_path + "/attach_files", folder / name, assets[name]["size"])
+            download(item["browser_download_url"], folder / ("verify-" + name), assets[name]["size"], checksums[name])
             print(f"Verified Gitee attachment: {name}", flush=True)
         # Distinct attachments can transfer independently. The workflow's tag
         # concurrency lock prevents two runs from uploading the same filename.
@@ -267,9 +348,11 @@ def mirror(tag, check_only=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("tag")
-    parser.add_argument("--check-only", action="store_true", help="Verify public GitHub files without any Gitee write")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--check-only", action="store_true", help="Verify public GitHub files without contacting Gitee")
+    modes.add_argument("--preflight-only", action="store_true", help="Read release metadata and estimate Gitee space without downloading or writing files")
     args = parser.parse_args()
     try:
-        mirror(args.tag, args.check_only)
+        mirror(args.tag, args.check_only, args.preflight_only)
     except (ValueError, RuntimeError, OSError, KeyError) as exc:
         parser.exit(1, f"Release transfer stopped: {exc}\n")

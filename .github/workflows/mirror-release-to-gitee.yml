@@ -33,4 +33,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GITEE_RELEASE_TOKEN: ${{ secrets.GITEE_RELEASE_TOKEN }}
           GITEE_RESOLVE_IPV4: ${{ vars.GITEE_RESOLVE_IPV4 }}
+          GITEE_ATTACHMENT_LIMIT_BYTES: ${{ vars.GITEE_ATTACHMENT_LIMIT_BYTES }}
         run: python3 scripts/mirror-release-to-gitee.py "$RELEASE_TAG"
