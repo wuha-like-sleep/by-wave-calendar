@@ -24,7 +24,7 @@ import view from "@fastify/view";
 import ejs from "ejs";
 import path from "node:path";
 import { createHmac } from "node:crypto";
-import { writeFile, mkdir, rm } from "node:fs/promises";
+import { readFile, writeFile, mkdir, rm } from "node:fs/promises";
 import { ensureSchema, resetDb, db, schema, makeUser, pg } from "./harness.js";
 import { newSessionId } from "../../src/lib/ids.js";
 import { redirectFlash } from "./flash_helpers.js";
@@ -143,6 +143,63 @@ afterEach(async () => {
 });
 
 describe("灰度分桶在 latest 接口上", () => {
+  it.each(["android", "desktop"])("%s 调整随程序版本的灰度不会固定下载清单", async (platform) => {
+    const admin = await makeUser("admin@example.com", { isAdmin: true });
+    const s = await loginAs(admin.id);
+    const file = platform === "android" ? ANDROID_OVERRIDE : DESKTOP_OVERRIDE;
+    const latest = platform === "android" ? androidLatest : desktopLatest;
+    const original = (await latest()).body;
+    const change = (percent: string, versionCode = original.versionCode) => app.inject({
+      method: "POST", url: `/admin/client-release/${platform}/rollout`,
+      headers: { cookie: s.cookie, "content-type": FORM_CT },
+      payload: formBody({ _csrf: s.csrf, percent, versionCode: String(versionCode) }),
+    });
+    expect(redirectFlash(await change("")).error).toBeTruthy();
+    expect(redirectFlash(await change("0", Number(original.versionCode) - 1)).error).toBeTruthy();
+    expect(redirectFlash(await change("0")).success).toBeTruthy();
+    const policy = JSON.parse(await readFile(file, "utf8"));
+    expect(policy).toEqual({
+      kind: "rollout", versionCode: original.versionCode, versionName: original.versionName, rolloutPercent: 0,
+    });
+    const blocked = await app.inject({ method: "GET", url: `/api/app/${platform}/latest?deviceId=device-alpha` });
+    expect(blocked.statusCode).toBe(404);
+    expect(blocked.headers["cache-control"]).toContain("no-store");
+    expect(redirectFlash(await change("100")).success).toBeTruthy();
+    expect((await latest()).body).toEqual(original);
+    await expect(readFile(file)).rejects.toMatchObject({ code: "ENOENT" });
+    // An old policy left behind after a server update cannot gate the next release.
+    await writeFile(file, JSON.stringify({ ...policy, versionCode: policy.versionCode - 1 }));
+    expect((await latest("?deviceId=device-alpha")).body).toEqual(original);
+  });
+
+  it("旧页面恢复放量不会清掉另一页新保存的固定版本", async () => {
+    const admin = await makeUser("admin@example.com", { isAdmin: true });
+    const s = await loginAs(admin.id);
+    const headers = { cookie: s.cookie, "content-type": FORM_CT };
+    await writeAndroidManifest({ rolloutPercent: 25 });
+    const page = await app.inject({ method: "GET", url: "/admin/client-release", headers });
+    const revision = page.body.match(/name="revision" value="([a-f0-9]{64})"/)?.[1];
+    expect(revision).toBeTruthy();
+    await writeAndroidManifest({ rolloutPercent: 50 });
+    const res = await app.inject({ method: "POST", url: "/admin/client-release/android/clear", headers,
+      payload: formBody({ _csrf: s.csrf, revision: revision! }) });
+    expect(redirectFlash(res).error).toBeTruthy();
+    expect((await androidLatest()).body.rolloutPercent).toBe(50);
+  });
+
+  it("无效覆盖回退到程序清单并在后台明确提示", async () => {
+    const admin = await makeUser("admin@example.com", { isAdmin: true });
+    const s = await loginAs(admin.id);
+    const original = (await desktopLatest()).body;
+    await mkdir(path.dirname(DESKTOP_OVERRIDE), { recursive: true });
+    await writeFile(DESKTOP_OVERRIDE, "{");
+    expect((await desktopLatest()).body).toEqual(original);
+    const page = await app.inject({ method: "GET", url: "/admin/client-release", headers: { cookie: s.cookie } });
+    expect(page.body).toContain(makeT("zh-CN")("adminClientRelease.invalidOverride"));
+    expect(page.body).toContain("/admin/client-release/desktop/clear");
+    expect(page.body).not.toContain("/admin/client-release/desktop/rollout");
+  });
+
   it("清单没写 rolloutPercent → 默认全量，任何设备都拿得到，且字段按默认值下发", async () => {
     await writeAndroidManifest();
     const r = await androidLatest("?deviceId=device-alpha&currentVersionCode=25");
@@ -275,6 +332,25 @@ describe("镜像地址与宽限天数下发", () => {
 });
 
 describe("iOS 公告接口", () => {
+  it("管理员查询的是商店在架版本，查询不会自动发送版本公告", async () => {
+    const admin = await makeUser("admin@example.com", { isAdmin: true });
+    const s = await loginAs(admin.id);
+    const url = "/admin/client-release/ios-store";
+    const lookup = vi.fn().mockResolvedValueOnce(Response.json({ results: [
+      { trackId: 6772655143, bundleId: "cn.bywave.calendar", version: "1.8.2" },
+    ] }));
+    vi.stubGlobal("fetch", lookup);
+    try {
+      expect((await app.inject({ url })).statusCode).not.toBe(200);
+      expect(lookup).not.toHaveBeenCalled();
+      const result = await app.inject({ url, headers: { cookie: s.cookie } });
+      expect(result.headers["cache-control"]).toContain("no-store");
+      expect(result.json()).toMatchObject({ version: "1.8.2", stale: false });
+      expect(lookup).toHaveBeenCalledTimes(1);
+      expect((await announcement()).status).toBe(404);
+    } finally { vi.unstubAllGlobals(); }
+  });
+
   it("什么都没发过 → 404 no_announcement", async () => {
     const r = await announcement();
     expect(r.status).toBe(404);
@@ -357,6 +433,7 @@ describe("iOS 公告接口", () => {
     });
     expect(res.statusCode, `页面打不开，下面都无从谈起。响应: ${res.body.slice(0, 200)}`).toBe(200);
     expect(res.body).toContain("iOS 公告");
+    expect(res.body).toContain("App Store 正式版（美国）");
     expect(res.body).toContain("灰度放量");
   });
 });

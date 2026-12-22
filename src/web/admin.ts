@@ -1,3 +1,6 @@
+import { releaseStore as androidStore, parseAndroidManifest, resolveApkUrls } from "../lib/android_release.js";
+import { releaseStore as desktopStore, parseDesktopManifest, resolveAssetUrls } from "../lib/desktop_release.js";
+import { IOS_APP_STORE_URL, iosStoreStatus } from "../lib/ios_store_release.js";
 import { readFlash, redirectWithFlash } from "../lib/flash.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
@@ -2923,6 +2926,13 @@ export async function adminRoutes(app: FastifyInstance) {
   });
 
   // ---------- Self-update (admin only) ----------
+  // Static assets can be identical across a server-only update.
+  const updateInstance = randomBytes(16).toString("hex");
+  app.get("/admin/update/instance", async (req, reply) => {
+    if (!await requireAdmin(req, reply)) return reply;
+    return reply.header("Cache-Control", "no-store").send({ instance: updateInstance });
+  });
+
   app.get("/admin/update", async (req, reply) => {
     const user = await requireAdmin(req, reply);
     if (!user) return reply;
@@ -2967,7 +2977,7 @@ export async function adminRoutes(app: FastifyInstance) {
     const want = String((req.body as { remote?: string } | undefined)?.remote || "").trim();
     if (!want) return pickRemote();
     const all = await listRemotes();
-    if (!all.some((r) => r.name === want)) return pickRemote();
+    if (!all.some((r) => r.name === want)) throw new Error(tr(req, "adminUpdate.err.remoteFailed"));
     return want;
   }
 
@@ -3016,6 +3026,11 @@ export async function adminRoutes(app: FastifyInstance) {
   // finally block — survives crashes only on full process restart, which
   // is fine because pm2 will restart after a real failure.
   let updateInFlight: { startedAt: Date; actorEmail: string } | null = null;
+  function rejectDuringUpdate(req: FastifyRequest, reply: FastifyReply) {
+    if (!updateInFlight) return false;
+    reply.code(409).send({ ok: false, error: tr(req, "adminUpdate.err.inFlightNoTime", { actor: updateInFlight.actorEmail }) });
+    return true;
+  }
 
   // Non-streaming fallback (kept for clients that don't support SSE)
   app.post("/admin/update/apply", {
@@ -3028,9 +3043,9 @@ export async function adminRoutes(app: FastifyInstance) {
       return reply.code(409).send({ ok: false, error: tr(req, "adminUpdate.err.inFlight", { actor: updateInFlight.actorEmail, at: updateInFlight.startedAt.toISOString() }) });
     }
     updateInFlight = { startedAt: new Date(), actorEmail: user.email };
-    const remote = await resolveRemoteParam(req);
-    await audit(req, user.id, "update.apply_start", { details: { remote } });
     try {
+      const remote = await resolveRemoteParam(req);
+      await audit(req, user.id, "update.apply_start", { details: { remote } });
       const result = await applyUpdate(remote);
       await audit(req, user.id, "update.apply_done", { details: { ok: result.ok, steps: result.logs.length, remote } });
       return reply.send(result);
@@ -3048,32 +3063,33 @@ export async function adminRoutes(app: FastifyInstance) {
     const user = await requireAdmin(req, reply);
     if (!user) return reply;
     if (!verifyCsrf(req, reply)) return;
-    if (updateInFlight) {
-      reply.code(409).send({ ok: false, error: tr(req, "adminUpdate.err.inFlightNoTime", { actor: updateInFlight.actorEmail }) });
-      return;
-    }
+    if (rejectDuringUpdate(req, reply)) return reply;
     updateInFlight = { startedAt: new Date(), actorEmail: user.email };
-    const remote = await resolveRemoteParam(req);
-    await audit(req, user.id, "update.apply_start_stream", { details: { remote } });
-    reply.raw.writeHead(200, {
-      "Content-Type": "text/event-stream",
-      "Cache-Control": "no-cache, no-store, must-revalidate",
-      "Connection": "keep-alive",
-      "X-Accel-Buffering": "no",
-    });
     const write = (data: unknown) => reply.raw.write(`data: ${JSON.stringify(data)}\n\n`);
     let finalOk = false;
     try {
-      for await (const ev of applyUpdateStream()) {
-        write(ev);
+      const remote = await resolveRemoteParam(req);
+      await audit(req, user.id, "update.apply_start_stream", { details: { remote } });
+      reply.hijack();
+      reply.raw.writeHead(200, {
+        "Content-Type": "text/event-stream",
+        "Cache-Control": "no-cache, no-store, must-revalidate",
+        "Connection": "keep-alive",
+        "X-Accel-Buffering": "no",
+      });
+      for await (const ev of applyUpdateStream(remote)) {
         if (ev.type === "final") finalOk = ev.ok;
+        else write(ev);
       }
+      write({ type: "final", ok: finalOk });
     } catch (err) {
-      write({ type: "final", ok: false, error: err instanceof Error ? err.message : tr(req, "adminUpdate.err.unknown") });
+      const error = err instanceof Error ? err.message : tr(req, "adminUpdate.err.unknown");
+      if (!reply.raw.headersSent) return reply.code(400).send({ ok: false, error });
+      write({ type: "final", ok: false, error });
     } finally {
-      await audit(req, user.id, finalOk ? "update.apply_done" : "update.apply_failed");
-      reply.raw.end();
       updateInFlight = null;
+      if (reply.raw.headersSent && !reply.raw.writableEnded) reply.raw.end();
+      await audit(req, user.id, finalOk ? "update.apply_done" : "update.apply_failed");
     }
   });
 
@@ -3081,8 +3097,9 @@ export async function adminRoutes(app: FastifyInstance) {
     const user = await requireAdmin(req, reply);
     if (!user) return reply;
     if (!verifyCsrf(req, reply)) return;
+    if (rejectDuringUpdate(req, reply)) return reply;
     // Reply first; queue the restart so the response can flush.
-    reply.send({ ok: true, scheduled: true });
+    reply.send({ ok: true, scheduled: true, instance: updateInstance });
     setTimeout(() => {
       void restartProcess().catch(() => undefined);
     }, 800);
@@ -3094,9 +3111,7 @@ export async function adminRoutes(app: FastifyInstance) {
   // 服务器先 ed25519 验签（安全闸门），通过才解压 → 体检 → 覆盖已知文件 →
   // npm ci → db migrate，全程 SSE 流式回传进度。任何失败都不会留下半应用的树。
   //
-  // 安全：multipart 请求不带可靠 CSRF cookie，因此和 BIMI / 备份导入一样，靠
-  // requireAdmin（登录 + 管理员 + 同源 CORS）做闸。体积上限 100MB 在 parts()
-  // 的 per-request limits + 落盘时的硬字节计数双重设防。
+  // 先确认管理员身份，完整读取表单后校验 CSRF，验签通过后才安装。
   app.post("/admin/update/upload", {
     config: { rateLimit: { max: 5, timeWindow: "10 minutes" } },
   }, async (req, reply) => {
@@ -3106,9 +3121,7 @@ export async function adminRoutes(app: FastifyInstance) {
     if (!req.isMultipart()) {
       return reply.code(400).send({ ok: false, error: tr(req, "adminUpdate.err.needMultipart") });
     }
-    if (updateInFlight) {
-      return reply.code(409).send({ ok: false, error: tr(req, "adminUpdate.err.inFlightNoTime", { actor: updateInFlight.actorEmail }) });
-    }
+    if (rejectDuringUpdate(req, reply)) return reply;
 
     // 落盘到临时目录：tarball 直接流式写盘（大文件不进内存），sig 作为第二个文件
     // 或 `signature` 字段读入。size 上限双保险：parts() 的 fileSize + 我们自己计数。
@@ -3118,6 +3131,7 @@ export async function adminRoutes(app: FastifyInstance) {
     let csrfField: string | null = null;
     let tarballName = "";
     let aborted: string | null = null;
+    let ownsUpdate = false;
 
     try {
       stagingDir = await mkdtemp(path.join(tmpdir(), "bwc-upload-"));
@@ -3206,10 +3220,13 @@ export async function adminRoutes(app: FastifyInstance) {
         return reply.code(400).send({ ok: false, error: tr(req, "adminUpdate.err.missingSignature") });
       }
 
-      // 拿到锁，开始应用。SSE 流式回传每一步进度。
+      // 读取大文件期间其他管理员可能已开始更新。只有真正拿到锁的请求能释放它。
+      if (rejectDuringUpdate(req, reply)) return reply;
       updateInFlight = { startedAt: new Date(), actorEmail: user.email };
+      ownsUpdate = true;
       await audit(req, user.id, "update.upload_apply_start", { details: { file: tarballName.slice(0, 200) } });
 
+      reply.hijack();
       reply.raw.writeHead(200, {
         "Content-Type": "text/event-stream",
         "Cache-Control": "no-cache, no-store, must-revalidate",
@@ -3220,38 +3237,28 @@ export async function adminRoutes(app: FastifyInstance) {
 
       let finalOk = false;
       let sigVerifyFailed = false;
-      try {
-        for await (const ev of applyUploadedUpdate(tarballPath, sigBase64)) {
-          write(ev);
-          // 单独识别「验签失败」以便打专门的审计条目（安全事件）。
-          if (ev.type === "done" && ev.step === "verify signature" && !ev.ok) {
-            sigVerifyFailed = true;
-          }
-          if (ev.type === "final") finalOk = ev.ok;
-        }
-      } catch (err) {
-        write({ type: "final", ok: false, error: err instanceof Error ? err.message : tr(req, "adminUpdate.err.unknown") });
-      } finally {
-        if (sigVerifyFailed) {
-          await audit(req, user.id, "update.upload_signature_rejected", { details: { file: tarballName.slice(0, 200) } });
-        } else {
-          await audit(req, user.id, finalOk ? "update.upload_apply_done" : "update.upload_apply_failed", { details: { file: tarballName.slice(0, 200) } });
-        }
-        reply.raw.end();
-        updateInFlight = null;
+      for await (const ev of applyUploadedUpdate(tarballPath, sigBase64)) {
+        if (ev.type === "final") { finalOk = ev.ok; continue; }
+        write(ev);
+        if (ev.type === "done" && ev.step === "verify signature" && !ev.ok) sigVerifyFailed = true;
       }
+      const action = sigVerifyFailed ? "update.upload_signature_rejected"
+        : finalOk ? "update.upload_apply_done" : "update.upload_apply_failed";
+      await audit(req, user.id, action, { details: { file: tarballName.slice(0, 200) } });
+      write({ type: "final", ok: finalOk });
+      reply.raw.end();
       return reply;
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       // 若还没开始 SSE（headers 未发），返回 JSON 错误；否则连接已被上面接管。
-      updateInFlight = null;
       await audit(req, user.id, "update.upload_apply_failed", { details: { error: msg.slice(0, 500) } });
       if (!reply.raw.headersSent) {
         return reply.code(500).send({ ok: false, error: msg });
       }
-      try { reply.raw.end(); } catch { /* ignore */ }
+      if (!reply.raw.writableEnded) reply.raw.end(`data: ${JSON.stringify({ type: "final", ok: false })}\n\n`);
       return reply;
     } finally {
+      if (ownsUpdate) updateInFlight = null;
       // 清理临时上传目录（tarball + sig）。解压出来的 staging 由 applyUploadedUpdate 自己清。
       if (stagingDir) {
         await rm(stagingDir, { recursive: true, force: true }).catch(() => undefined);
@@ -3540,44 +3547,27 @@ export async function adminRoutes(app: FastifyInstance) {
   // 为什么覆盖文件放在 data/:那是两条更新路径都不碰的地方 —— 不在 git 里
   // (git 更新路径的 reset --hard 冲不掉),也不在 tarball 的应用白名单里
   // (上传更新路径不碰)。所以放进去的东西对随便怎么升级都是持久的。
-  const CLIENT_MANIFEST_RUNTIME = {
-    android: path.join(process.cwd(), "data", "app-android-manifest.json"),
-    desktop: path.join(process.cwd(), "data", "app-desktop-manifest.json"),
-  } as const;
-  const CLIENT_MANIFEST_COMMITTED = {
-    android: path.join(process.cwd(), "apps", "android", "releases", "latest.json"),
-    desktop: path.join(process.cwd(), "apps", "desktop", "releases", "latest.json"),
-  } as const;
-  type ClientPlatform = keyof typeof CLIENT_MANIFEST_RUNTIME;
+  const clientStores = { android: androidStore, desktop: desktopStore };
+  type ClientPlatform = keyof typeof clientStores;
 
-  /** 这个平台现在**实际生效**的是哪一份、长什么样、从哪儿来。
-   *  站长最需要知道的就是这个,而以前后台完全看不到。 */
   async function describeClientRelease(req: FastifyRequest, platform: ClientPlatform) {
-    const fs = await import("node:fs/promises");
-    const live = platform === "android"
-      ? await (await import("../lib/android_release.js")).getLatestRelease()
-      : await (await import("../lib/desktop_release.js")).getLatestRelease();
-    const overrideRaw = await fs.readFile(CLIENT_MANIFEST_RUNTIME[platform], "utf8").catch(() => null);
-    const committedExists = await fs.stat(CLIENT_MANIFEST_COMMITTED[platform]).then(() => true).catch(() => false);
+    const { live, committed, source, invalidOverride, rolloutOnly, overrideRaw, revision } = await clientStores[platform].state();
     // 发布后自检的最后一块:App 到底会被送去哪个地址下包。
     // 版本号对、来源对，都不等于链路通 —— 地址是解析出来的（本站有没有
     // 文件决定主地址走本站还是上游），站长在这页看不到它，就只能靠
     // 用户反馈「更新下不动」才知道本地包没生效。口径和 /download、
     // /api/app/*/latest 共用 resolve*Urls，不在这里另算一份。
     const origin = env.PUBLIC_BASE_URL.replace(/\/$/, "");
-    let clientAssets: Array<{ platform: string; url: string; fallbackUrl: string; mirrorUrl: string }> = [];
-    if (live && platform === "android") {
-      const android = await import("../lib/android_release.js");
-      const [url, fallbackUrl] = await android.resolveApkUrls(origin, live as { downloadUrl?: string; filename?: string });
-      if (url) clientAssets = [{ platform: "android", url, fallbackUrl, mirrorUrl: (live as { mirrorUrl?: string }).mirrorUrl ?? "" }];
-    } else if (live) {
-      const desktop = await import("../lib/desktop_release.js");
-      const assets = (live as { assets: Record<string, { downloadUrl?: string; filename?: string; mirrorUrl?: string } | undefined> }).assets;
-      for (const [plat, a] of Object.entries(assets)) {
-        if (!a) continue;
-        const [url, fallbackUrl] = await desktop.resolveAssetUrls(origin, a);
-        if (url) clientAssets.push({ platform: plat, url, fallbackUrl, mirrorUrl: a.mirrorUrl ?? "" });
+    const clientAssets: Array<{ platform: string; url: string; fallbackUrl: string; mirrorUrl: string }> = [];
+    if (live && "assets" in live) {
+      for (const [plat, asset] of Object.entries(live.assets)) {
+        if (!asset) continue;
+        const [url, fallbackUrl] = await resolveAssetUrls(origin, asset);
+        if (url) clientAssets.push({ platform: plat, url, fallbackUrl, mirrorUrl: asset.mirrorUrl });
       }
+    } else if (live) {
+      const [url, fallbackUrl] = await resolveApkUrls(origin, live);
+      if (url) clientAssets.push({ platform: "android", url, fallbackUrl, mirrorUrl: live.mirrorUrl });
     }
     return {
       platform,
@@ -3590,11 +3580,10 @@ export async function adminRoutes(app: FastifyInstance) {
       // 策略字段也摆出来：灰度比例和宽限是站长自己填进清单的，
       // 保存之后他要能在这页确认「接口实际吃到的就是这个数」，
       // 而不是只能去打一次接口才知道。
-      rolloutPercent: (live as { rolloutPercent?: number } | null)?.rolloutPercent ?? 100,
-      graceDays: (live as { graceDays?: number } | null)?.graceDays ?? 7,
-      source: overrideRaw ? "override" : committedExists ? "committed" : "none",
-      overrideRaw,
-      committedExists,
+      rolloutPercent: live?.rolloutPercent ?? 100,
+      graceDays: live?.graceDays ?? 7,
+      source, invalidOverride, rolloutOnly, overrideRaw, revision,
+      committed: committed && { versionCode: committed.versionCode, versionName: committed.versionName },
       clientAssets,
     };
   }
@@ -3602,18 +3591,19 @@ export async function adminRoutes(app: FastifyInstance) {
   app.get("/admin/client-release", async (req, reply) => {
     const u = await requireAdmin(req, reply);
     if (!u) return reply;
-    const settings = await getSettings();
+    reply.header("Cache-Control", "private, no-store");
+    const [settings, android, desktop, androidBinaries, desktopBinaries, disk] = await Promise.all([
+      getSettings(), describeClientRelease(req, "android"), describeClientRelease(req, "desktop"),
+      listBinaries("android"), listBinaries("desktop"), diskFree(process.cwd()),
+    ]);
     const { announcementFromSettings } = await import("../lib/ios_announcement.js");
     return reply.view("admin/client-release", {
       title: tr(req, "adminClientRelease.heading") + tr(req, "admin.titleSuffix"),
       user: u, csrfToken: csrfTokenFor(req), flash: readFlash(req, reply),
       activeNav: "/admin/client-release",
-      platforms: [await describeClientRelease(req, "android"), await describeClientRelease(req, "desktop")],
-      binaries: {
-        android: await listBinaries("android"),
-        desktop: await listBinaries("desktop"),
-      },
-      disk: await diskFree(process.cwd()),
+      platforms: [android, desktop],
+      binaries: { android: androidBinaries, desktop: desktopBinaries },
+      disk, iosStoreUrl: IOS_APP_STORE_URL,
       maxBinaryBytes: MAX_BINARY_BYTES,
       // iOS 公告：表单回填用原始设置值，自检区用「接口实际会返回的那份」
       // —— 两者不一致时（比如版本号写错形态），自检区会明确显示「没有
@@ -3627,6 +3617,11 @@ export async function adminRoutes(app: FastifyInstance) {
         live: announcementFromSettings(settings),
       },
     });
+  });
+
+  app.get("/admin/client-release/ios-store", { config: { oauthScope: "deny" } }, async (req, reply) => {
+    if (!await requireAdmin(req, reply)) return reply;
+    return reply.header("Cache-Control", "private, no-store").send(await iosStoreStatus(true));
   });
 
   // iOS 公告的保存。和清单覆盖分开一条路由：公告是「喊一嗓子」，
@@ -3691,7 +3686,7 @@ export async function adminRoutes(app: FastifyInstance) {
 
     const p = z.enum(["android", "desktop"]).safeParse(req.params.platform);
     if (!p.success) return reply.code(400).send("bad_platform");
-    const body = z.object({ manifest: z.string().min(2).max(200_000) }).safeParse(req.body);
+    const body = z.object({ manifest: z.string().min(2).max(200_000), revision: z.string().optional() }).safeParse(req.body);
     if (!body.success) return back(tr(req, "adminClientRelease.flash.emptyContent"));
 
     let parsed: unknown;
@@ -3703,8 +3698,8 @@ export async function adminRoutes(app: FastifyInstance) {
     // 的是读取侧,而它对解析失败和形状不符一律静默 return null。
     const now = new Date().toISOString();
     const ok = p.data === "android"
-      ? (await import("../lib/android_release.js")).parseAndroidManifest(parsed, now)
-      : (await import("../lib/desktop_release.js")).parseDesktopManifest(parsed, now);
+      ? parseAndroidManifest(parsed, now)
+      : parseDesktopManifest(parsed, now);
     if (!ok) {
       return back(tr(req, "adminClientRelease.flash.manifestUnreadable"));
     }
@@ -3714,17 +3709,25 @@ export async function adminRoutes(app: FastifyInstance) {
     // 安卓那边还有系统的安装包签名校验兜底,桌面端 DMG/MSI 没有等价闸门。
     // 镜像地址（mirrorUrl）同理：它排第三位不等于它不要紧 —— 主备都挂
     // 的时候全体用户就指着它了。
-    const urls = p.data === "android"
-      ? [(ok as { downloadUrl: string }).downloadUrl, (ok as { mirrorUrl: string }).mirrorUrl]
-      : Object.values((ok as { assets: Record<string, { downloadUrl: string; mirrorUrl: string }> }).assets)
-          .flatMap((a) => [a.downloadUrl, a.mirrorUrl]);
-    const bad = urls.filter((x) => x && !x.startsWith("https://"));
+    const assets = "assets" in ok ? Object.values(ok.assets) : [ok];
+    const bad = assets.flatMap(a => [a.downloadUrl, a.mirrorUrl]).filter(value => {
+      if (!value) return false;
+      try {
+        const url = new URL(value);
+        return url.protocol !== "https:" || !value.startsWith("https://") || !!url.username || !!url.password;
+      } catch { return true; }
+    });
     if (bad.length) return back(tr(req, "adminClientRelease.flash.badDownloadUrl", { list: bad.join(tr(req, "adminClientRelease.flash.enumSep")) }));
 
-    await mkdir(path.dirname(CLIENT_MANIFEST_RUNTIME[p.data]), { recursive: true });
-    // 存**规范化之后**那份,不是原文 —— 存原文的话,页面上显示的和接口实际
-    // 返回的可能不是一回事。
-    await writeFile(CLIENT_MANIFEST_RUNTIME[p.data], JSON.stringify(ok, null, 2) + "\n", "utf8");
+    try {
+      const saved = "assets" in ok
+        ? await desktopStore.save(ok, body.data.revision)
+        : await androidStore.save(ok, body.data.revision);
+      if (!saved) return back(tr(req, "adminClientRelease.flash.versionChanged"));
+    } catch (error) {
+      req.log.error({ err: error }, "Could not save client release");
+      return back(tr(req, "adminClientRelease.flash.saveFailed"));
+    }
     await audit(req, u.id, "app_manifest.override_set", {
       targetType: "client_release", targetId: p.data,
       details: { versionCode: ok.versionCode, versionName: ok.versionName },
@@ -3732,11 +3735,7 @@ export async function adminRoutes(app: FastifyInstance) {
     return back(tr(req, "adminClientRelease.flash.manifestSaved", { platform: tr(req, p.data === "android" ? "adminClientRelease.platform.android" : "adminClientRelease.platform.desktop"), versionName: ok.versionName, versionCode: ok.versionCode }), true);
   });
 
-  // 灰度比例的快捷设置（含「一键全量」= 设成 100）。放量是发布现场的
-  // 高频动作，让站长为了改一个数字去重贴整份 JSON，既慢又容易顺手
-  // 改坏别的字段。这里只动 rolloutPercent 一个字段：取当前生效的那
-  // 份（覆盖优先、否则随代码那份），改完照样过读取侧的 parse、照样
-  // 存规范化结果 —— 和整份保存同一条路，不另开后门。
+  // 快捷放量只作用于页面上显示的版本。只有手动保存完整清单才会固定版本。
   app.post<{ Params: { platform: string } }>("/admin/client-release/:platform/rollout", {
     config: { oauthScope: "deny", rateLimit: { max: 10, timeWindow: "10 minutes" } },
   }, async (req, reply) => {
@@ -3747,25 +3746,21 @@ export async function adminRoutes(app: FastifyInstance) {
       redirectWithFlash(reply, "/admin/client-release?" + (ok ? "success=" : "error=") + encodeURIComponent(msg));
     const p = z.enum(["android", "desktop"]).safeParse(req.params.platform);
     if (!p.success) return reply.code(400).send("bad_platform");
-    const body = z.object({ percent: z.coerce.number().int().min(0).max(100) }).safeParse(req.body);
+    const body = z.object({
+      percent: z.union([z.string().regex(/^\d{1,3}$/).transform(Number), z.number()]).pipe(z.number().int().min(0).max(100)),
+      versionCode: z.coerce.number().int().optional(),
+      revision: z.string().optional(),
+    }).safeParse(req.body);
     if (!body.success) return back(tr(req, "adminClientRelease.flash.badRollout"));
-    const lib = p.data === "android"
-      ? await import("../lib/android_release.js")
-      : await import("../lib/desktop_release.js");
-    const current = await lib.getLatestRelease();
-    if (!current) return back(tr(req, "adminClientRelease.flash.noManifestYet"));
-    const now = new Date().toISOString();
-    const ok = p.data === "android"
-      ? (lib as typeof import("../lib/android_release.js")).parseAndroidManifest(
-          { ...current, rolloutPercent: body.data.percent }, now)
-      : (lib as typeof import("../lib/desktop_release.js")).parseDesktopManifest(
-          { ...current, rolloutPercent: body.data.percent }, now);
-    if (!ok) return back(tr(req, "adminClientRelease.flash.currentUnreadable"));
-    await mkdir(path.dirname(CLIENT_MANIFEST_RUNTIME[p.data]), { recursive: true });
-    await writeFile(CLIENT_MANIFEST_RUNTIME[p.data], JSON.stringify(ok, null, 2) + "\n", "utf8");
+    const result = await clientStores[p.data].setRollout(body.data.percent, body.data.versionCode, body.data.revision)
+      .catch(error => {
+        req.log.error({ err: error }, "Could not set release rollout");
+        return "saveFailed" as const;
+      });
+    if (typeof result === "string") return back(tr(req, `adminClientRelease.flash.${result}`));
     await audit(req, u.id, "app_manifest.rollout_set", {
       targetType: "client_release", targetId: p.data,
-      details: { rolloutPercent: body.data.percent, versionCode: ok.versionCode },
+      details: { rolloutPercent: body.data.percent, versionCode: result.versionCode },
     });
     return back(
       body.data.percent >= 100
@@ -3783,7 +3778,16 @@ export async function adminRoutes(app: FastifyInstance) {
     if (!verifyCsrf(req, reply)) return;
     const p = z.enum(["android", "desktop"]).safeParse(req.params.platform);
     if (!p.success) return reply.code(400).send("bad_platform");
-    await unlink(CLIENT_MANIFEST_RUNTIME[p.data]).catch(() => undefined);
+    const body = z.object({ revision: z.string().optional() }).safeParse(req.body ?? {});
+    if (!body.success) return reply.code(400).send("bad_revision");
+    try {
+      if (!await clientStores[p.data].save(null, body.data.revision)) {
+        return redirectWithFlash(reply, "/admin/client-release?error=" + encodeURIComponent(tr(req, "adminClientRelease.flash.versionChanged")));
+      }
+    } catch (error) {
+      req.log.error({ err: error }, "Could not clear client release override");
+      return redirectWithFlash(reply, "/admin/client-release?error=" + encodeURIComponent(tr(req, "adminClientRelease.flash.saveFailed")));
+    }
     await audit(req, u.id, "app_manifest.override_cleared", {
       targetType: "client_release", targetId: p.data,
     });

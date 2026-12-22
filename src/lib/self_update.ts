@@ -20,6 +20,7 @@ export type UpdateStatus = {
   behind: number;
   newCommits: { sha: string; subject: string; date: string }[];
   hasLocalChanges: boolean;
+  localChanges: string[];
 };
 
 async function run(cmd: string, args: string[], timeoutMs = STEP_TIMEOUT_MS): Promise<{ stdout: string; stderr: string }> {
@@ -179,11 +180,13 @@ export async function checkForUpdates(remoteOverride?: string, cwd = CWD): Promi
     const [sha, subject, date] = line.split("\x01");
     return { sha: sha || "", subject: subject || "", date: date || "" };
   });
-  const status = await git(["status", "--porcelain"]);
+  const status = await git(["-c", "core.quotePath=false", "status", "--porcelain"]);
+  const localChanges = status.split("\n").filter(Boolean);
   return {
     remote, branch, currentSha: head.slice(0, 12), currentSubject: headSubject,
     remoteSha: remoteSha.slice(0, 12), behind: newCommits.length, newCommits,
-    hasLocalChanges: status.length > 0,
+    hasLocalChanges: localChanges.length > 0,
+    localChanges: localChanges.slice(0, 50),
   };
 }
 
@@ -312,7 +315,7 @@ const APPLY_FILES = [
   // 会连站长自己放在那儿的别的东西一起删掉。
   //
   // 为什么要加:服务端的 /api/app/{android,desktop}/latest 读的就是这两个
-  // 文件(android_release.ts / desktop_release.ts 的 COMMITTED_MANIFEST_PATH)。
+  // 文件（client_release_store.ts 中的 bundledPath）。
   // 而发版 tarball 以前不含 apps/,所以用后台「系统更新」升级的站长永远
   // 拿不到随代码走的那份清单,只能手工往 data/ 里丢文件 —— 不丢的话
   // 他的 /download 页面会一直对所有访客显示旧版本号和旧下载链接。

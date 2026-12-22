@@ -6,6 +6,12 @@
   that one place. All copy is keyed under download.* in the i18n dicts.
 -->
 
+<%# During a rolling update, older workers can still render the new template.
+    Keep the release links available until those workers restart. %>
+<%
+  const installers = typeof desktopDownloads === "undefined" ? [] : desktopDownloads;
+  const hasMac = installers.some(item => item.platform === "mac" || item.platform === "macIntel");
+%>
 <!-- ============ Hero ============ -->
 <section class="pt-6 sm:pt-10 pb-12 border-b border-slate-200">
   <h1 class="max-w-3xl text-4xl sm:text-5xl font-semibold tracking-tight leading-[1.15] text-slate-900">
@@ -80,7 +86,7 @@
         <p class="mt-1 text-sm text-slate-500">Phone · Tablet</p>
       </div>
       <div class="min-w-0">
-        <p class="text-xs font-mono text-slate-400">v<%= androidVersion %></p>
+        <% if (androidVersion) { %><p class="text-xs font-mono text-slate-400">v<%= androidVersion %></p><% } %>
         <ul class="mt-3 text-sm text-slate-600 space-y-1.5">
           <li class="flex items-center gap-2"><span class="text-slate-900">·</span> <%= t("download.android.feature1") %></li>
           <li class="flex items-center gap-2"><span class="text-slate-900">·</span> <%= t("download.android.feature2") %></li>
@@ -103,7 +109,7 @@
             <div>
               <a href="<%= androidApkUrl %>" target="_blank" rel="noopener"
                  class="inline-flex items-center justify-center rounded-lg bg-brand-600 px-5 py-2.5 text-sm font-medium text-white hover:bg-brand-700 transition-colors">
-                <%= t("download.android.apkButton", { size: androidApkSize }) %>
+                <%= androidApkSize ? t("download.android.apkButton", { size: androidApkSize }) : "APK" %>
               </a>
             </div>
             <%# 备选链接只在「本站真的有这个文件」时才非空（服务端 stat 过）。
@@ -131,15 +137,10 @@
               </p>
             <% } %>
           <% } else { %>
-            <div>
-              <button disabled
-                      class="inline-flex items-center justify-center rounded-lg border border-slate-200 bg-slate-50 px-5 py-2.5 text-sm font-medium text-slate-400 cursor-not-allowed">
-                <%= t("download.android.comingSoon") %>
-              </button>
+            <div class="flex flex-wrap gap-4 text-sm font-medium text-brand-700">
+              <a class="hover:underline" href="<%= androidApkGitHub %>" target="_blank" rel="noopener">GitHub Releases ↗</a>
+              <a class="hover:underline" href="<%= androidApkGitee %>" target="_blank" rel="noopener">Gitee ↗</a>
             </div>
-            <p class="text-xs text-slate-400">
-              <%= t("download.etaPrefix", { eta: androidEtaWeek }) %>
-            </p>
           <% } %>
         </div>
       </div>
@@ -149,10 +150,12 @@
     <div class="grid gap-3 sm:grid-cols-[210px_1fr] sm:gap-8 py-6">
       <div>
         <h2 class="text-sm font-semibold text-slate-900"><%= t("download.desktop.title") %></h2>
-        <p class="mt-1 text-sm text-slate-500">macOS · Windows · Linux</p>
+        <% if (installers.length) { %>
+          <p class="mt-1 text-sm text-slate-500"><%= [...new Set(installers.map(item => item.label.split(' · ')[0]))].join(' · ') %></p>
+        <% } %>
       </div>
       <div class="min-w-0">
-        <p class="text-xs font-mono text-slate-400">v<%= desktopVersion %></p>
+        <% if (desktopVersion) { %><p class="text-xs font-mono text-slate-400">v<%= desktopVersion %></p><% } %>
         <ul class="mt-3 text-sm text-slate-600 space-y-1.5">
           <li class="flex items-center gap-2"><span class="text-slate-900">·</span> <%= t("download.desktop.feature1") %></li>
           <li class="flex items-center gap-2"><span class="text-slate-900">·</span> <%= t("download.desktop.feature2") %></li>
@@ -171,108 +174,45 @@
         <% } %>
 
         <div class="mt-5 space-y-2.5">
-          <!-- Primary: the first available platform gets the filled button;
-               every other platform is a plain text link in the row below. -->
-          <% if (desktopMacUrl) { %>
-            <div>
-              <a href="<%= desktopMacUrl %>"
-                 class="inline-flex items-center justify-center rounded-lg bg-brand-600 px-5 py-2.5 text-sm font-medium text-white hover:bg-brand-700 transition-colors">
-                <%= t("download.desktop.mac") %> (Apple Silicon)<% if (desktopMacSize) { %> · <%= desktopMacSize %><% } %>
-              </a>
-            </div>
-          <% } else if (desktopWinUrl) { %>
-            <div>
-              <a href="<%= desktopWinUrl %>"
-                 class="inline-flex items-center justify-center rounded-lg bg-brand-600 px-5 py-2.5 text-sm font-medium text-white hover:bg-brand-700 transition-colors">
-                <%= t("download.desktop.win") %><% if (desktopWinSize) { %> · <%= desktopWinSize %><% } %>
-              </a>
-            </div>
-          <% } else if (desktopLinuxUrl) { %>
-            <div>
-              <a href="<%= desktopLinuxUrl %>"
-                 class="inline-flex items-center justify-center rounded-lg bg-brand-600 px-5 py-2.5 text-sm font-medium text-white hover:bg-brand-700 transition-colors">
-                <%= t("download.desktop.linux") %><% if (desktopLinuxSize) { %> · <%= desktopLinuxSize %><% } %>
-              </a>
-            </div>
+          <% if (installers.length) { %>
+            <ul class="divide-y divide-slate-200 overflow-hidden rounded-xl border border-slate-200 bg-white">
+              <% for (const item of installers) { %>
+                <li class="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+                  <div class="min-w-0">
+                    <p class="text-sm font-semibold text-slate-900"><%= item.label %></p>
+                    <div class="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-1 text-xs text-slate-500">
+                      <% if (item.size) { %><span class="tabular-nums"><%= item.size %></span><% } %>
+                      <% if (item.alternate) { %>
+                        <a href="<%= item.alternate %>" target="_blank" rel="noopener" class="underline underline-offset-4 hover:text-brand-700"><%= t("download.mirror.prefix") %> <%= t("download.mirror.github") %></a>
+                      <% } %>
+                      <% if (item.mirror) { %>
+                        <a href="<%= item.mirror %>" target="_blank" rel="noopener" class="underline underline-offset-4 hover:text-brand-700"><%= t("download.mirror.gitee") %></a>
+                      <% } %>
+                    </div>
+                  </div>
+                  <a href="<%= item.url %>" aria-label="<%= item.action %> · <%= item.label %>"
+                     class="inline-flex min-h-10 items-center justify-center gap-2 rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-brand-700 focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2">
+                    <svg aria-hidden="true" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>
+                    <%= item.action %>
+                  </a>
+                </li>
+              <% } %>
+            </ul>
+            <% if (installers.some(item => item.sha256)) { %>
+              <details class="text-xs text-slate-500">
+                <summary class="cursor-pointer hover:text-slate-700"><%= t("download.checksum") %></summary>
+                <ul class="mt-2 space-y-2">
+                  <% for (const item of installers) { if (item.sha256) { %>
+                    <li><%= item.label %><span class="block font-mono break-all text-[11px] text-slate-500 mt-0.5"><%= item.sha256 %></span></li>
+                  <% } } %>
+                </ul>
+              </details>
+            <% } %>
           <% } else { %>
-            <div>
-              <button disabled
-                      class="inline-flex items-center justify-center rounded-lg border border-slate-200 bg-slate-50 px-5 py-2.5 text-sm font-medium text-slate-400 cursor-not-allowed">
-                <%= t("download.desktop.comingSoon") %>
-              </button>
+            <div class="flex flex-wrap gap-4 text-sm font-medium text-brand-700">
+              <a class="hover:underline" href="<%= desktopGitHub %>" target="_blank" rel="noopener">GitHub Releases ↗</a>
+              <a class="hover:underline" href="<%= desktopGitee %>" target="_blank" rel="noopener">Gitee ↗</a>
             </div>
-            <p class="text-xs text-slate-400">
-              <%= t("download.etaPrefix", { eta: desktopEtaWeek }) %>
-            </p>
-          <% } %>
-
-          <%# 其余平台的下载入口：与主按钮同一个清单、同一批 URL，只是呈现
-              为文字链接。主按钮占了哪个平台，这里就不再重复它。 %>
-          <% if (desktopMacUrl || desktopWinUrl || desktopLinuxUrl || desktopMacIntelUrl) { %>
-            <% const primaryOs = desktopMacUrl ? 'mac' : (desktopWinUrl ? 'win' : (desktopLinuxUrl ? 'linux' : '')); %>
-            <div class="flex flex-wrap items-center gap-x-5 gap-y-1.5">
-              <% if (primaryOs !== 'mac' && desktopMacUrl) { %>
-                <a href="<%= desktopMacUrl %>" class="inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-slate-900 underline decoration-slate-300 underline-offset-4 hover:decoration-slate-500 transition-colors">macOS · Apple Silicon<% if (desktopMacSize) { %> · <%= desktopMacSize %><% } %></a>
-              <% } %>
-              <% if (primaryOs !== 'win' && desktopWinUrl) { %>
-                <a href="<%= desktopWinUrl %>" class="inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-slate-900 underline decoration-slate-300 underline-offset-4 hover:decoration-slate-500 transition-colors">Windows<% if (desktopWinSize) { %> · <%= desktopWinSize %><% } %></a>
-              <% } %>
-              <% if (primaryOs !== 'linux' && desktopLinuxUrl) { %>
-                <a href="<%= desktopLinuxUrl %>" class="inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-slate-900 underline decoration-slate-300 underline-offset-4 hover:decoration-slate-500 transition-colors">Linux<% if (desktopLinuxSize) { %> · <%= desktopLinuxSize %><% } %></a>
-              <% } %>
-              <% if (desktopMacIntelUrl) { %>
-                <a href="<%= desktopMacIntelUrl %>" class="inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-slate-900 underline decoration-slate-300 underline-offset-4 hover:decoration-slate-500 transition-colors">macOS · Intel</a>
-              <% } %>
-            </div>
-          <% } %>
-
-          <%# 桌面端的备选链接。同样只在本站真的有文件时出现。
-              三个平台各自独立 —— 站长可能只往服务器上放了其中一两个。 %>
-          <% if (desktopMacAltUrl || desktopWinAltUrl || desktopLinuxAltUrl) { %>
-            <p class="text-xs text-slate-500">
-              <%= t("download.mirror.prefix") %>
-              <% if (desktopMacAltUrl) { %><a href="<%= desktopMacAltUrl %>" target="_blank" rel="noopener" class="underline decoration-slate-300 underline-offset-4 hover:text-slate-900 hover:decoration-slate-500 transition-colors">macOS</a><% } %><%
-              %><% if (desktopWinAltUrl) { %><%= desktopMacAltUrl ? ' · ' : '' %><a href="<%= desktopWinAltUrl %>" target="_blank" rel="noopener" class="underline decoration-slate-300 underline-offset-4 hover:text-slate-900 hover:decoration-slate-500 transition-colors">Windows</a><% } %><%
-              %><% if (desktopLinuxAltUrl) { %><%= (desktopMacAltUrl || desktopWinAltUrl) ? ' · ' : '' %><a href="<%= desktopLinuxAltUrl %>" target="_blank" rel="noopener" class="underline decoration-slate-300 underline-offset-4 hover:text-slate-900 hover:decoration-slate-500 transition-colors">Linux</a><% } %>
-            </p>
-          <% } %>
-
-          <%# 桌面端的镜像直达（Gitee），逐资产独立，口径同安卓那条。 %>
-          <% if (desktopMacMirrorUrl || desktopWinMirrorUrl || desktopLinuxMirrorUrl) { %>
-            <p class="text-xs text-slate-500">
-              <%= t("download.mirror.prefix") %> <%= t("download.mirror.gitee") %>：
-              <% if (desktopMacMirrorUrl) { %><a href="<%= desktopMacMirrorUrl %>" target="_blank" rel="noopener" class="underline decoration-slate-300 underline-offset-4 hover:text-slate-900 hover:decoration-slate-500 transition-colors">macOS</a><% } %><%
-              %><% if (desktopWinMirrorUrl) { %><%= desktopMacMirrorUrl ? ' · ' : '' %><a href="<%= desktopWinMirrorUrl %>" target="_blank" rel="noopener" class="underline decoration-slate-300 underline-offset-4 hover:text-slate-900 hover:decoration-slate-500 transition-colors">Windows</a><% } %><%
-              %><% if (desktopLinuxMirrorUrl) { %><%= (desktopMacMirrorUrl || desktopWinMirrorUrl) ? ' · ' : '' %><a href="<%= desktopLinuxMirrorUrl %>" target="_blank" rel="noopener" class="underline decoration-slate-300 underline-offset-4 hover:text-slate-900 hover:decoration-slate-500 transition-colors">Linux</a><% } %>
-            </p>
-          <% } %>
-
-          <% if (desktopMacIntelUrl && desktopMacIntelAltUrl) { %>
-            <p class="text-xs text-slate-500">
-              <a href="<%= desktopMacIntelAltUrl %>" class="underline decoration-slate-300 underline-offset-4 hover:text-slate-900 hover:decoration-slate-500 transition-colors"><%= t("download.mirror.prefix") %> macOS · Intel</a>
-            </p>
-          <% } %>
-          <% if (desktopMacIntelUrl && desktopMacIntelMirrorUrl) { %>
-            <p class="text-xs text-slate-500">
-              <a href="<%= desktopMacIntelMirrorUrl %>" class="underline decoration-slate-300 underline-offset-4 hover:text-slate-900 hover:decoration-slate-500 transition-colors"><%= t("download.mirror.prefix") %> <%= t("download.mirror.gitee") %> · macOS · Intel</a>
-            </p>
-          <% } %>
-
-          <%# 校验和：清单里每个安装包都带 sha256（更新器也在用它验包），
-              页面上一并给出，手动下载的用户能自己核对文件完整性。 %>
-          <% if (desktopMacSha256 || desktopMacIntelSha256 || desktopWinSha256 || desktopLinuxSha256) { %>
-            <details class="text-xs text-slate-500 group/sums">
-              <summary class="cursor-pointer hover:text-slate-700 select-none list-none flex items-center gap-1">
-                <span class="transition-transform group-open/sums:rotate-90">▸</span>
-                <%= t("download.checksum") %>
-              </summary>
-              <ul class="mt-2 space-y-2">
-                <% if (desktopMacSha256) { %><li>macOS · Apple Silicon<span class="block font-mono break-all text-[11px] text-slate-400 mt-0.5"><%= desktopMacSha256 %></span></li><% } %>
-                <% if (desktopMacIntelSha256) { %><li>macOS · Intel<span class="block font-mono break-all text-[11px] text-slate-400 mt-0.5"><%= desktopMacIntelSha256 %></span></li><% } %>
-                <% if (desktopWinSha256) { %><li>Windows<span class="block font-mono break-all text-[11px] text-slate-400 mt-0.5"><%= desktopWinSha256 %></span></li><% } %>
-                <% if (desktopLinuxSha256) { %><li>Linux<span class="block font-mono break-all text-[11px] text-slate-400 mt-0.5"><%= desktopLinuxSha256 %></span></li><% } %>
-              </ul>
-            </details>
           <% } %>
         </div>
       </div>
@@ -302,7 +242,7 @@
 </section>
 
 <!-- ============ Help: APK install + macOS Gatekeeper ============ -->
-<% if (androidApkUrl || desktopMacUrl) { %>
+<% if (androidApkUrl || hasMac) { %>
 <section>
   <div class="divide-y divide-slate-200 border-b border-slate-200">
     <% if (androidApkUrl) { %>
@@ -322,7 +262,7 @@
         </details>
       </div>
     <% } %>
-    <% if (desktopMacUrl) { %>
+    <% if (hasMac) { %>
       <div class="py-8">
         <details>
           <summary class="cursor-pointer text-sm font-medium text-slate-800 hover:text-slate-900 select-none">

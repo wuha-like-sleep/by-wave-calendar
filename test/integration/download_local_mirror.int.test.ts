@@ -16,6 +16,11 @@ vi.mock("../../src/db/client.js", async () => {
   return { db: h.db, schema: h.schema };
 });
 
+vi.mock("../../src/lib/ios_store_release.js", async (original) => ({
+  ...await original<typeof import("../../src/lib/ios_store_release.js")>(),
+  publicIosStoreVersion: async () => "1.8.2",
+}));
+
 import Fastify, { type FastifyInstance } from "fastify";
 import cookie from "@fastify/cookie";
 import formbody from "@fastify/formbody";
@@ -70,6 +75,7 @@ async function writeManifest() {
 
 async function downloadHtml(): Promise<string> {
   const res = await app.inject({ method: "GET", url: "/download" });
+  expect(res.headers["cache-control"]).toContain("no-store");
   expect(res.statusCode, `下载页打不开，这一档什么也测不到。响应: ${res.body.slice(0, 200)}`).toBe(200);
   return res.body;
 }
@@ -89,6 +95,36 @@ afterEach(async () => {
 });
 
 describe("下载页：本站有文件就本站优先，GitHub 作备选", () => {
+  it("清单不可用时只提供发行页，不显示虚构的版本号和预计日期", async () => {
+    const android = await import("../../src/lib/android_release.js");
+    const desktop = await import("../../src/lib/desktop_release.js");
+    vi.spyOn(android, "getLatestRelease").mockResolvedValueOnce(null);
+    vi.spyOn(desktop, "getLatestRelease").mockResolvedValueOnce(null);
+    try {
+      const html = await downloadHtml();
+      expect(html).toContain("v1.8.2");
+      expect(html).not.toContain("v0.13.2");
+      expect(html).not.toContain("v1.3.3");
+      expect(html).not.toContain("download.etaPrefix");
+      expect(html).toContain("github.com/wuha-like-sleep/by-wave-calendar/releases");
+      expect(html).toContain("gitee.com/zhaorunsen/by-wave-calendar/releases");
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it("只发布 Intel 安装包时仍有下载入口，显示正确架构、镜像、大小和校验值", async () => {
+    await writeFile(MANIFEST, JSON.stringify({
+      versionCode: 999, versionName: "9.9.9",
+      assets: { macIntel: { downloadUrl: "https://example.org/mac-intel.dmg",
+        mirrorUrl: "https://example.com/mirror.dmg", sha256: "b".repeat(64), sizeBytes: 10485760 } },
+    }));
+    const html = await downloadHtml();
+    expect(html).toContain("macOS · Intel");
+    expect(html).not.toContain("download.desktop.comingSoon");
+    expect(html).toContain("10.0 MB");
+    expect(html).toContain("b".repeat(64));
+    expect(html).toContain('href="https://example.org/mac-intel.dmg"');
+    expect(html).toContain('href="https://example.com/mirror.dmg"');
+  });
   it("服务器上没有这个文件 → 只给 GitHub 链接，不给本站路径", async () => {
     const html = await downloadHtml();
     expect(html, "清单里有 filename 就给了本站路径 —— 而文件根本不在，用户点了是 404").not.toContain(`/downloads/desktop/${DMG}`);

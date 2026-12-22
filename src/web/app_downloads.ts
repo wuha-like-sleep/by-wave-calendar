@@ -133,6 +133,7 @@ export async function appDownloadRoutes(app: FastifyInstance) {
   // ---- 安卓：有没有新版本 ----
   // App 回到前台时轮询(客户端 6 小时节流)。versionCode 比本地大就弹更新。
   app.get("/api/app/android/latest", { config: { rateLimit: false } }, async (req, reply) => {
+    reply.header("Cache-Control", "private, no-store");
     const rel = await android.getLatestRelease();
     if (!rel) return reply.code(404).send({ error: "no_release_published" });
     // 灰度门：没轮到的设备回 404，和「这台服务器还没发布」同一个形状 ——
@@ -152,7 +153,6 @@ export async function appDownloadRoutes(app: FastifyInstance) {
     // 走 req.protocol / req.hostname，不自己读转发头：那两个属性经过
     // trustProxy 的信任判定，自己读等于把「这个包从哪下载」交给调用方决定。
     const [url, fallbackUrl] = await android.resolveApkUrls(`${req.protocol}://${req.hostname}`, rel);
-    reply.header("Cache-Control", "public, max-age=60");
     return reply.send({
       versionCode: rel.versionCode, versionName: rel.versionName, url,
       // 备选地址必须一起给到 App：/download 网页早就把两个地址都摆出来了
@@ -208,6 +208,7 @@ export async function appDownloadRoutes(app: FastifyInstance) {
 
   // ---- 桌面：有没有新版本 ----
   app.get("/api/app/desktop/latest", { config: { rateLimit: false } }, async (req, reply) => {
+    reply.header("Cache-Control", "private, no-store");
     const rel = await desktop.getLatestRelease();
     if (!rel) return reply.code(404).send({ error: "no_release_published" });
     // 灰度门，口径与安卓那条完全一致（rollout.ts 一份实现），只是桶以
@@ -228,7 +229,6 @@ export async function appDownloadRoutes(app: FastifyInstance) {
       const [url, fallbackUrl] = await desktop.resolveAssetUrls(origin, a);
       assets[platform] = { url, fallbackUrl, mirrorUrl: a.mirrorUrl, sha256: a.sha256, sizeBytes: a.sizeBytes };
     }
-    reply.header("Cache-Control", "public, max-age=60");
     return reply.send({
       versionCode: rel.versionCode, versionName: rel.versionName,
       releasedAt: rel.releasedAt, notes: rel.notes, mandatory: rel.mandatory,

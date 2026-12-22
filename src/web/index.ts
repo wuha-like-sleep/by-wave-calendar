@@ -352,37 +352,37 @@ export async function webRoutes(app: FastifyInstance) {
   // buttons. Don't conditionally include the keys — the template reads
   // them with `<%= varName %>` which would print "undefined" on missing.
   app.get("/download", async (req, reply) => {
-    const [settings, iosVersion] = await Promise.all([getSettings(), publicIosStoreVersion()]);
-    // Read the Android release manifest so the version + APK link shown on
-    // /download stays in sync with what the in-app updater sees. Falls
-    // back to "not yet published" placeholders if the manifest is missing.
-    const { getLatestRelease } = await import("../lib/android_release.js");
-    const rel = await getLatestRelease();
-
-    // 「本站有就本站优先、GitHub 作备选」的口径收口在 android_release.ts /
-    // desktop_release.ts 里,/download 网页和 /api/app/*/latest 三处共用同一份。
-    // 以前这里有一份自己的实现,而那两条接口是另一套口径(有 downloadUrl 就永远
-    // 用 GitHub),于是「传到本地的包」对 App 的自动更新毫无作用。
-    const { resolveApkUrls } = await import("../lib/android_release.js");
+    reply.header("Cache-Control", "private, no-store");
     const origin = env.PUBLIC_BASE_URL.replace(/\/$/, "");
-    const [apkUrl, apkAltUrl] = await resolveApkUrls(origin, rel);
-    const apkSize = rel
-      ? `${(rel.sizeBytes / 1024 / 1024).toFixed(1)} MB`
-      : "~24 MB";
-
-    // 桌面端三个平台。清单缺失时模板渲染「即将推出」的分支。
-    const { getLatestRelease: getDesktopRelease } = await import("../lib/desktop_release.js");
-    const desktop = await getDesktopRelease();
+    const [androidLib, desktopLib] = await Promise.all([
+      import("../lib/android_release.js"), import("../lib/desktop_release.js"),
+    ]);
+    const [settings, iosVersion, rel, desktop, user] = await Promise.all([
+      getSettings(), publicIosStoreVersion(), androidLib.getLatestRelease(),
+      desktopLib.getLatestRelease(), loadUserFromRequest(req),
+    ]);
     const fmtSize = (n?: number) => n && n > 0 ? `${(n / 1024 / 1024).toFixed(1)} MB` : "";
-    const { resolveAssetUrls } = await import("../lib/desktop_release.js");
-    const [desktopMacUrl, desktopMacAltUrl] = await resolveAssetUrls(origin, desktop?.assets.mac);
-    const [desktopMacIntelUrl, desktopMacIntelAltUrl] = await resolveAssetUrls(origin, desktop?.assets.macIntel);
-    const [desktopWinUrl, desktopWinAltUrl] = await resolveAssetUrls(origin, desktop?.assets.win);
-    const [desktopLinuxUrl, desktopLinuxAltUrl] = await resolveAssetUrls(origin, desktop?.assets.linux);
+    // Keep each architecture's URL, mirrors, size and checksum together.
+    const platforms = [
+      ["mac", "macOS · Apple Silicon", tr(req, "download.desktop.mac")],
+      ["macIntel", "macOS · Intel", tr(req, "download.desktop.mac")],
+      ["win", "Windows · x64", tr(req, "download.desktop.win")],
+      ["linux", "Linux", tr(req, "download.desktop.linux")],
+    ] as const;
+    const [[apkUrl, apkAltUrl], downloads] = await Promise.all([
+      androidLib.resolveApkUrls(origin, rel),
+      Promise.all(platforms.map(async ([platform, label, action]) => {
+        const asset = desktop?.assets[platform];
+        const [url, alternate] = await desktopLib.resolveAssetUrls(origin, asset);
+        return { platform, label, action, url, alternate, mirror: asset?.mirrorUrl,
+          size: fmtSize(asset?.sizeBytes), sha256: asset?.sha256 };
+      })),
+    ]);
+    const desktopDownloads = downloads.filter(item => item.url);
     return reply.view("download", {
       title: tr(req, "page.download"),
       metaDescription: tr(req, "meta.description.download"),
-      user: await loadUserFromRequest(req),
+      user,
       csrfToken: csrfTokenFor(req),
       flash: readFlash(req, reply),
       siteName: settings.siteName || "ByWave Calendar",
@@ -403,49 +403,22 @@ export async function webRoutes(app: FastifyInstance) {
       // show the GitHub/Gitee Releases fallback links so users can still
       // find a build. The notes field, if present, surfaces below the
       // download button as a collapsible "本版更新内容" disclosure.
-      androidVersion: rel?.versionName || "0.13.2",
+      androidVersion: rel?.versionName,
       androidApkUrl: apkUrl,
       androidApkAltUrl: apkAltUrl,
       // 镜像（Gitee）直达链接 —— 清单里 mirrorUrl 有才展示。这里只管
       // 展示：App 内更新的「主→备→镜像」尝试顺序在客户端，不受这页影响。
       androidMirrorUrl: rel?.mirrorUrl || "",
-      androidApkSize: apkSize,
+      androidApkSize: fmtSize(rel?.sizeBytes),
       androidApkSha256: rel?.sha256 || "",
       androidNotes: rel?.notes || "",
       androidApkGitHub: "https://github.com/wuha-like-sleep/by-wave-calendar/releases",
       androidApkGitee: "https://gitee.com/zhaorunsen/by-wave-calendar/releases",
-      androidEtaWeek: tr(req, "download.eta.thisMonth"),
-      // Desktop — Mac (DMG) + Win (MSI) + Linux (DEB). Each URL is empty
-      // until a manifest for that platform is published; the template
-      // renders a "coming soon" branch when empty. Versions and notes
-      // are shared across platforms (one Kotlin codebase → one release
-      // bundle), so we expose a single `desktopVersion` rather than
-      // per-OS variants.
-      // 回退值不带 "v" 前缀：模板统一渲染 `v<%= desktopVersion %>`，
-      // 以前写 "v0.2" 会显示成 "vv0.2"。数值与仓库内提交的清单一致。
-      desktopVersion: desktop?.versionName || "1.3.3",
+      desktopVersion: desktop?.versionName,
       desktopNotes: desktop?.notes || "",
-      desktopMacSha256: desktop?.assets.mac?.sha256 || "",
-      desktopMacIntelSha256: desktop?.assets.macIntel?.sha256 || "",
-      desktopWinSha256: desktop?.assets.win?.sha256 || "",
-      desktopLinuxSha256: desktop?.assets.linux?.sha256 || "",
-      desktopMacUrl, desktopMacIntelUrl, desktopMacIntelAltUrl,
-      desktopMacSize: fmtSize(desktop?.assets.mac?.sizeBytes),
-      desktopWinUrl,
-      desktopWinSize: fmtSize(desktop?.assets.win?.sizeBytes),
-      desktopLinuxUrl,
-      desktopLinuxSize: fmtSize(desktop?.assets.linux?.sizeBytes),
-      // 备选（上游）链接。只在「本站真的有这个文件」时才非空 ——
-      // 也就是说它出现 = 主链接走的是本站，这一条是给下不动本站的人兜底。
-      desktopMacAltUrl, desktopWinAltUrl, desktopLinuxAltUrl,
-      // 镜像（Gitee）直达链接，口径同安卓：清单里有才展示，只展示。
-      desktopMacMirrorUrl: desktop?.assets.mac?.mirrorUrl || "",
-      desktopMacIntelMirrorUrl: desktop?.assets.macIntel?.mirrorUrl || "",
-      desktopWinMirrorUrl: desktop?.assets.win?.mirrorUrl || "",
-      desktopLinuxMirrorUrl: desktop?.assets.linux?.mirrorUrl || "",
+      desktopDownloads,
       desktopGitHub: "https://github.com/wuha-like-sleep/by-wave-calendar/releases",
       desktopGitee: "https://gitee.com/zhaorunsen/by-wave-calendar/releases",
-      desktopEtaWeek: tr(req, "download.eta.thisMonth"),
     });
   });
 

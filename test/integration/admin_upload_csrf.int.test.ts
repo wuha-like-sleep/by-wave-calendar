@@ -20,6 +20,19 @@ vi.mock("../../src/db/client.js", async () => {
   return { db: h.db, schema: h.schema };
 });
 
+// Exercise the real streamed admin route without running git or an installer.
+const pauseUpdate = vi.hoisted(() => vi.fn(async () => {}));
+vi.mock("../../src/lib/self_update.js", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../../src/lib/self_update.js")>(),
+  listRemotes: async () => [{ name: "mirror", url: "https://example.com/calendar.git" }],
+  restartProcess: async () => {},
+  applyUpdateStream: async function* (remote: string) {
+    await pauseUpdate();
+    yield { type: "done", step: "fetch", ok: true, output: remote };
+    yield { type: "final", ok: true };
+  },
+}));
+
 import Fastify, { type FastifyInstance } from "fastify";
 import cookie from "@fastify/cookie";
 import formbody from "@fastify/formbody";
@@ -91,6 +104,51 @@ function multipartReq(url: string, parts: Part[]) {
   });
 }
 const csrfPart = (): Part => ({ name: "_csrf", value: sess.csrf });
+
+describe("服务端更新来源", () => {
+  it("丢失的更新源不能回退到默认仓库，失败后可重新选择并更新", async () => {
+    const apply = (remote: string) => app.inject({
+      method: "POST", url: "/admin/update/apply-stream",
+      headers: { cookie: sess.cookie, "content-type": "application/x-www-form-urlencoded" },
+      payload: new URLSearchParams({ remote, _csrf: sess.csrf }).toString(),
+    });
+    expect((await apply("gone")).statusCode).toBe(400);
+    const stream = await apply("mirror");
+    expect(stream.statusCode).toBe(200);
+    expect(stream.headers["content-type"]).toContain("text/event-stream");
+    expect(stream.body).toContain('"output":"mirror"');
+    expect(stream.body).toContain('"type":"final","ok":true');
+  });
+
+  it("重启状态仅管理员可读，同一进程返回稳定标识", async () => {
+    const url = "/admin/update/instance";
+    expect((await app.inject({ url })).statusCode).not.toBe(200);
+    const first = await app.inject({ url, headers: { cookie: sess.cookie } });
+    const second = await app.inject({ url, headers: { cookie: sess.cookie } });
+    expect(first.headers["cache-control"]).toBe("no-store");
+    expect(first.json().instance).toMatch(/^[0-9a-f]{32}$/);
+    expect(second.json()).toEqual(first.json());
+  });
+
+  it("安装过程中拒绝重启和第二个更新，不影响正在执行的任务", async () => {
+    const post = (url: string) => app.inject({
+      method: "POST", url,
+      headers: { cookie: sess.cookie, "content-type": "application/x-www-form-urlencoded" },
+      payload: new URLSearchParams({ remote: "mirror", _csrf: sess.csrf }).toString(),
+    });
+    let finish!: () => void;
+    pauseUpdate.mockClear().mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }));
+    const first = post("/admin/update/apply-stream").then(res => res);
+    try {
+      await vi.waitFor(() => expect(pauseUpdate).toHaveBeenCalledTimes(1));
+      expect((await post("/admin/update/restart")).statusCode).toBe(409);
+      expect((await post("/admin/update/apply-stream")).statusCode).toBe(409);
+    } finally { finish?.(); }
+    expect((await first).body).toContain('"type":"final","ok":true');
+    expect((await post("/admin/update/apply-stream")).statusCode).toBe(200);
+  });
+});
+
 const where = (res: Parameters<typeof redirectFlash>[0]) => {
   const feedback = redirectFlash(res);
   expect(String(res.headers.location)).not.toMatch(/[?&](success|error)=/);
@@ -146,5 +204,13 @@ describe("更新包", () => {
   it("令牌排在文件后面也认（页面 JS 拼表单时顺序可能不一样）", async () => {
     const res = await multipartReq("/admin/update/upload", [tarball(), csrfPart()]);
     expect(res.statusCode).not.toBe(403);
+  });
+
+  it("验签未通过时只返回一次失败终态，后续上传不被锁住", async () => {
+    const res = await multipartReq("/admin/update/upload", [csrfPart(), tarball(), { name: "signature", value: "invalid" }]);
+    expect(res.headers["content-type"]).toContain("text/event-stream");
+    expect(res.body.match(/"type":"final"/g)).toHaveLength(1);
+    expect(res.body).toContain('"type":"final","ok":false');
+    expect((await multipartReq("/admin/update/upload", [csrfPart(), tarball()])).statusCode).toBe(400);
   });
 });

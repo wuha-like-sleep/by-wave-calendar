@@ -18,7 +18,7 @@
 // data/ override at data/app-desktop-manifest.json is honored (mtime-cached)
 // for hotfix staging without a code change.
 
-import { readFile, stat } from "node:fs/promises";
+import { clientReleaseStore } from "./client_release_store.js";
 import path from "node:path";
 import { normalizeGraceDays, normalizeRolloutPercent } from "./rollout.js";
 
@@ -60,12 +60,7 @@ export interface DesktopRelease {
   assets: Partial<Record<DesktopPlatform, DesktopReleaseAsset>>;
 }
 
-const COMMITTED_MANIFEST_PATH = path.join(process.cwd(), "apps", "desktop", "releases", "latest.json");
-const RUNTIME_MANIFEST_PATH = path.join(process.cwd(), "data", "app-desktop-manifest.json");
 const BINARY_DIR = path.join(process.cwd(), "data", "desktop-binaries");
-
-interface CacheEntry { mtime: number; release: DesktopRelease | null }
-const fileCache = new Map<string, CacheEntry>();
 
 /**
  * 校验 + 规范化一份桌面端更新清单。**读取侧和后台上传共用这一份。**
@@ -109,25 +104,8 @@ export function parseDesktopManifest(raw: unknown, fallbackReleasedAt: string): 
   };
 }
 
-async function readManifestAt(p: string): Promise<DesktopRelease | null> {
-  try {
-    const st = await stat(p);
-    const cached = fileCache.get(p);
-    if (cached && cached.mtime === st.mtimeMs) return cached.release;
-    const text = await readFile(p, "utf8");
-    const release = parseDesktopManifest(JSON.parse(text), new Date(st.mtimeMs).toISOString());
-    fileCache.set(p, { mtime: st.mtimeMs, release });
-    return release;
-  } catch {
-    return null;
-  }
-}
-
-export async function getLatestRelease(): Promise<DesktopRelease | null> {
-  const runtime = await readManifestAt(RUNTIME_MANIFEST_PATH);
-  if (runtime) return runtime;
-  return readManifestAt(COMMITTED_MANIFEST_PATH);
-}
+export const releaseStore = clientReleaseStore("desktop", parseDesktopManifest);
+export const getLatestRelease = releaseStore.getLatestRelease;
 
 /**
  * 这台服务器上到底有没有这个安装包 —— **真的 stat 一次**。

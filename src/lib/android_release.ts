@@ -22,7 +22,7 @@
 // is still honored (mtime-cached) so an admin can override locally
 // without a code change.
 
-import { readFile, stat } from "node:fs/promises";
+import { clientReleaseStore } from "./client_release_store.js";
 import path from "node:path";
 import { normalizeGraceDays, normalizeRolloutPercent } from "./rollout.js";
 
@@ -55,12 +55,7 @@ export interface AndroidRelease {
   mirrorUrl: string;
 }
 
-const COMMITTED_MANIFEST_PATH = path.join(process.cwd(), "apps", "android", "releases", "latest.json");
-const RUNTIME_MANIFEST_PATH = path.join(process.cwd(), "data", "app-android-manifest.json");
 const APK_DIR = path.join(process.cwd(), "data", "android-apks");
-
-interface CacheEntry { mtime: number; release: AndroidRelease | null }
-const fileCache = new Map<string, CacheEntry>();
 
 /**
  * 校验 + 规范化一份安卓更新清单。**读取侧和后台上传共用这一份。**
@@ -97,31 +92,8 @@ export function parseAndroidManifest(raw: unknown, fallbackReleasedAt: string): 
   return release;
 }
 
-/** Try to read + parse a manifest from a path. Returns null on missing
- *  file, parse error, or schema mismatch. mtime-cached so a single page
- *  hitting both /api/app/android/latest AND /download doesn't double-read. */
-async function readManifestAt(p: string): Promise<AndroidRelease | null> {
-  try {
-    const st = await stat(p);
-    const cached = fileCache.get(p);
-    if (cached && cached.mtime === st.mtimeMs) return cached.release;
-    const text = await readFile(p, "utf8");
-    const release = parseAndroidManifest(JSON.parse(text), new Date(st.mtimeMs).toISOString());
-    fileCache.set(p, { mtime: st.mtimeMs, release });
-    return release;
-  } catch {
-    return null;
-  }
-}
-
-/** Get the active release. Runtime data/ override wins over the
- *  committed manifest — handy for staging a hotfix without a code
- *  push. Returns null when nothing is published. */
-export async function getLatestRelease(): Promise<AndroidRelease | null> {
-  const runtime = await readManifestAt(RUNTIME_MANIFEST_PATH);
-  if (runtime) return runtime;
-  return readManifestAt(COMMITTED_MANIFEST_PATH);
-}
+export const releaseStore = clientReleaseStore("android", parseAndroidManifest);
+export const getLatestRelease = releaseStore.getLatestRelease;
 
 /** 这台服务器上有没有这个 APK —— 真的 stat 一次,0 字节不算。
  *  理由同 desktop_release.ts 的 hasLocalBinary。 */

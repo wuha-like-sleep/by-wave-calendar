@@ -1,7 +1,7 @@
 <%- include('_nav') %>
 
 <h1 class="text-2xl sm:text-3xl font-semibold text-slate-900 mb-2"><%= t("adminClientRelease.heading") %></h1>
-<p class="text-sm text-slate-500 mb-6"><%- t("adminClientRelease.lead") %></p>
+<p class="text-sm text-slate-500 mb-6"><%= t("adminClientRelease.lead") %></p>
 
 <%
   // 「生效来源」的三种取值，按站长的语言说，不是按字段名说。
@@ -31,12 +31,14 @@
     <span class="text-slate-500"><%= t("adminClientRelease.disk.maxSingle") %></span>
     <span class="font-semibold text-slate-900"><%= Math.round(maxBinaryBytes / 1048576) %> MB</span>
   </div>
-  <p class="mt-2 text-xs text-amber-700"><%- t("adminClientRelease.proxyWarning") %></p>
 </div>
 
 <div class="space-y-6">
 <% platforms.forEach(function (p) { %>
-  <% const bin = binaries[p.platform]; %>
+  <%
+    const bin = binaries[p.platform];
+    const pinned = p.source === 'override';
+  %>
   <section class="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
     <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
       <h2 class="text-lg font-semibold text-slate-900"><%= p.label %></h2>
@@ -47,13 +49,23 @@
 
     <%# 没数据也要有骨架 —— 整块字段行消失的话，「还没发布过」和「这一页坏了」看起来一模一样。 %>
     <dl class="grid grid-cols-2 sm:grid-cols-3 gap-4 mb-5 text-sm">
-      <div>
+      <div class="min-w-0">
         <dt class="text-xs text-slate-500 mb-0.5"><%= t("adminClientRelease.field.versionName") %></dt>
-        <dd class="font-medium text-slate-900"><%= p.versionName || '—' %></dd>
+        <dd class="font-semibold text-slate-900 break-words">
+          <%= p.versionName || '—' %>
+          <% if (p.versionCode != null) { %>
+            <span class="text-xs font-normal text-slate-500">(<span class="sr-only"><%= t("adminClientRelease.field.versionCode") %> </span><%= p.versionCode %>)</span>
+          <% } %>
+        </dd>
       </div>
-      <div>
-        <dt class="text-xs text-slate-500 mb-0.5"><%= t("adminClientRelease.field.versionCode") %></dt>
-        <dd class="font-medium text-slate-900"><%= p.versionCode == null ? '—' : p.versionCode %></dd>
+      <div class="min-w-0">
+        <dt class="text-xs text-slate-500 mb-0.5"><%= t("adminClientRelease.field.committed") %></dt>
+        <dd class="font-medium text-slate-900 break-words">
+          <% if (p.committed) { %>
+            <%= p.committed.versionName %>
+            <span class="text-xs font-normal text-slate-500">(<span class="sr-only"><%= t("adminClientRelease.field.versionCode") %> </span><%= p.committed.versionCode %>)</span>
+          <% } else { %>—<% } %>
+        </dd>
       </div>
       <div>
         <dt class="text-xs text-slate-500 mb-0.5"><%= t("adminClientRelease.field.releasedAt") %></dt>
@@ -65,22 +77,48 @@
       </div>
       <div>
         <dt class="text-xs text-slate-500 mb-0.5"><%= t("adminClientRelease.field.rollout") %></dt>
-        <dd class="font-medium text-slate-900"><%= p.rolloutPercent %>%</dd>
+        <dd class="font-medium text-slate-900"><%= p.versionCode == null ? '—' : p.rolloutPercent + '%' %></dd>
       </div>
       <div>
         <dt class="text-xs text-slate-500 mb-0.5"><%= t("adminClientRelease.field.graceDays") %></dt>
-        <dd class="font-medium text-slate-900"><%= t("adminClientRelease.graceValue", { days: p.graceDays }) %></dd>
+        <dd class="font-medium text-slate-900"><%= p.versionCode == null ? '—' : t("adminClientRelease.graceValue", { days: p.graceDays }) %></dd>
       </div>
     </dl>
-    <p class="text-xs text-slate-500 mb-3 -mt-3"><%- t("adminClientRelease.rolloutNote") %></p>
+    <% if (pinned || p.invalidOverride || p.rolloutOnly) {
+      const manualNotice = p.invalidOverride ? t("adminClientRelease.invalidOverride") : t("adminClientRelease.pinned");
+      const manualConfirm = p.committed ? t("adminClientRelease.clear.confirm") : t("adminClientRelease.clear.noCommitted");
+      const confirmAction = p.rolloutOnly ? t("adminClientRelease.rollout.reset") : t("adminClientRelease.clear.ok");
+    %>
+      <div class="flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 mb-4 text-sm <%= p.rolloutOnly ? 'bg-slate-50 border-slate-200 text-slate-700' : 'bg-amber-50 border-amber-200 text-amber-800' %>">
+        <div class="flex-1 min-w-48">
+          <p><%= p.rolloutOnly ? t("adminClientRelease.rollout.custom") : manualNotice %></p>
+          <% if (pinned && !p.committed) { %>
+            <p class="mt-1 text-xs"><%= t("adminClientRelease.clear.noCommitted") %></p>
+          <% } %>
+        </div>
+        <form method="post" action="/admin/client-release/<%= p.platform %>/clear"
+              data-confirm="<%= p.rolloutOnly ? t("adminClientRelease.rollout.confirmReset") : manualConfirm %>"
+              data-confirm-ok="<%= confirmAction %>">
+          <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+          <input type="hidden" name="revision" value="<%= p.revision %>" />
+          <button type="submit" class="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-800 hover:bg-slate-50">
+            <%= pinned && p.committed ? t("adminClientRelease.clear.label") : confirmAction %>
+          </button>
+        </form>
+      </div>
+    <% } %>
+    <% if (p.versionCode != null && !p.invalidOverride) { %>
+    <p class="text-xs text-slate-500 mb-3"><%= t("adminClientRelease.rolloutNote") %></p>
     <%# 改比例是发布现场的高频动作，单独给一个小表单：只动 rolloutPercent，
         不用为了一个数字重贴整份 JSON（顺手改坏别的字段的风险也随之消失）。 %>
     <div class="flex flex-wrap items-end gap-2 mb-5">
-      <form method="post" action="/admin/client-release/<%= p.platform %>/rollout" class="flex items-end gap-2">
+      <form method="post" action="/admin/client-release/<%= p.platform %>/rollout" class="flex flex-wrap items-end gap-2">
         <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+        <input type="hidden" name="revision" value="<%= p.revision %>" />
+        <input type="hidden" name="versionCode" value="<%= p.versionCode %>" />
         <label class="block">
           <span class="text-xs text-slate-500"><%= t("adminClientRelease.rollout.label") %></span>
-          <input type="number" name="percent" min="0" max="100" step="1" value="<%= p.rolloutPercent %>"
+          <input type="number" name="percent" required min="0" max="100" step="1" value="<%= p.rolloutPercent %>"
                  class="mt-1 w-24 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-brand-500 focus:ring-1 focus:ring-brand-500" />
         </label>
         <button type="submit"
@@ -90,20 +128,23 @@
       </form>
       <form method="post" action="/admin/client-release/<%= p.platform %>/rollout">
         <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+        <input type="hidden" name="revision" value="<%= p.revision %>" />
+        <input type="hidden" name="versionCode" value="<%= p.versionCode %>" />
         <input type="hidden" name="percent" value="100" />
-        <button type="submit"
-                class="rounded-lg bg-brand-600 px-3 py-2 text-sm font-medium text-white hover:bg-brand-700">
+        <button type="submit" <%= p.rolloutPercent === 100 ? 'disabled' : '' %>
+                class="rounded-lg bg-brand-600 px-3 py-2 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-50 disabled:cursor-not-allowed">
           <%= t("adminClientRelease.rollout.full") %>
         </button>
       </form>
     </div>
+    <% } %>
 
     <%# 发布后自检：版本号对不等于链路通。地址是按「本站有没有这个文件」
         解析出来的，站长在这里亲眼看到 App 会被送去哪儿，就不用等用户
         反馈「更新下不动」才发现本地包没生效。 %>
     <% if (p.clientAssets && p.clientAssets.length) { %>
-    <div class="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 mb-4 text-xs text-slate-600 space-y-1">
-      <p class="font-medium text-slate-700"><%= t("adminClientRelease.assets.heading") %></p>
+    <details class="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 mb-4 text-xs text-slate-600 space-y-1">
+      <summary class="cursor-pointer font-medium text-slate-700"><%= t("adminClientRelease.assets.heading") %></summary>
       <% p.clientAssets.forEach(function (a) { %>
         <p class="break-all">
           <% if (p.platform === 'desktop') { %><span class="font-medium"><%= a.platform %></span> · <% } %>
@@ -112,16 +153,16 @@
           <% if (a.mirrorUrl) { %><br /><%= t("adminClientRelease.assets.mirror") %><a class="text-brand-700 hover:underline" href="<%= a.mirrorUrl %>" rel="noopener" target="_blank"><%= a.mirrorUrl %></a><% } %>
         </p>
       <% }); %>
-    </div>
+    </details>
     <% } %>
 
     <% if (p.source === 'none') { %>
       <p class="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600 mb-4"><%= t("adminClientRelease.noManifest") %></p>
     <% } %>
 
-    <%# 服务器上实际有哪些包。做这一块的理由很直接：只能传不能看不能删的话，
-        盘迟早满，站长还是得回宝塔。 %>
-    <div class="rounded-xl border border-slate-200 bg-slate-50/60 p-4 mb-5">
+    <details class="border-t border-slate-200 pt-3">
+      <summary class="cursor-pointer text-sm font-medium text-slate-700"><%= t("adminClientRelease.advanced") %></summary>
+    <div class="rounded-xl border border-slate-200 bg-slate-50/60 p-4 mt-4 mb-5">
       <div class="flex flex-wrap items-baseline justify-between gap-2 mb-2">
         <h3 class="text-sm font-semibold text-slate-800"><%= t("adminClientRelease.binaries.heading") %></h3>
         <span class="text-xs text-slate-500"><%= t("adminClientRelease.binaries.count", { count: bin.files.length, size: fmtMB(bin.totalBytes) }) %></span>
@@ -158,11 +199,10 @@
         </ul>
       <% } %>
 
-      <%# 上传。走 fetch + x-csrf-token 头 —— multipart 请求读不到 _csrf 字段
-          （解析器只 done() 不塞 body），所以令牌只能走头。 %>
       <div class="mt-3 pt-3 border-t border-slate-200">
-        <label class="inline-flex items-center gap-2 cursor-pointer text-xs font-medium text-slate-700">
-          <input type="file" class="text-xs" data-bwc-binary-upload="<%= p.platform %>"
+        <p class="mb-2 text-xs text-slate-500"><%= t("adminClientRelease.proxyWarning") %></p>
+        <label class="inline-flex max-w-full items-center gap-2 cursor-pointer text-xs font-medium text-slate-700">
+          <input type="file" class="min-w-0 max-w-full text-xs" data-bwc-binary-upload="<%= p.platform %>"
                  accept="<%= p.platform === 'android' ? '.apk' : '.dmg,.msi,.deb' %>" />
         </label>
         <p class="mt-1 text-xs text-slate-500" data-bwc-upload-status="<%= p.platform %>"><%= t("adminClientRelease.upload.hint") %></p>
@@ -171,16 +211,17 @@
 
     <form method="post" action="/admin/client-release/<%= p.platform %>" class="space-y-3">
       <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+      <input type="hidden" name="revision" value="<%= p.revision %>" />
       <label class="block">
         <span class="text-sm font-medium text-slate-700"><%= t("adminClientRelease.manifest.label") %></span>
-        <textarea name="manifest" rows="8" spellcheck="false"
+        <textarea name="manifest" rows="8" required spellcheck="false"
                   class="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-xs
                          focus:border-brand-500 focus:ring-1 focus:ring-brand-500"
                   placeholder='<%= p.platform === "android"
                     ? "{\n  \"versionCode\": 21,\n  \"versionName\": \"0.12.0\",\n  \"downloadUrl\": \"https://…/app.apk\",\n  \"sha256\": \"…\",\n  \"sizeBytes\": 24921268\n}"
                     : "{\n  \"versionCode\": 24,\n  \"versionName\": \"1.1.1\",\n  \"assets\": {\n    \"mac\": { \"downloadUrl\": \"https://…\", \"sha256\": \"…\", \"sizeBytes\": 0 }\n  }\n}" %>'><%= p.overrideRaw || '' %></textarea>
       </label>
-      <p class="text-xs text-slate-500"><%- t("adminClientRelease.manifest.note") %></p>
+      <p class="text-xs text-slate-500"><%= t("adminClientRelease.manifest.note") %></p>
       <div class="flex flex-wrap gap-2">
         <button type="submit"
                 class="rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700">
@@ -188,30 +229,12 @@
         </button>
       </div>
     </form>
-
-    <% if (p.source === 'override') { %>
-      <%# 用 data-confirm 而不是内联 onsubmit —— 全站 CSP 是 script-src-attr 'none'，
-          内联事件处理器一律不执行，而且有一条门禁盯着这件事（我第一版就红在那儿）。
-          data-confirm 由 src/public/_built/app.js 的全局委托处理。 %>
-      <form method="post" action="/admin/client-release/<%= p.platform %>/clear" class="mt-3"
-            data-confirm="<%= t("adminClientRelease.clear.confirm") %>"
-            data-confirm-ok="<%= t("adminClientRelease.clear.ok") %>">
-        <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
-        <button type="submit"
-                class="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">
-          <%= t("adminClientRelease.clear.label") %>
-        </button>
-        <% if (!p.committedExists) { %>
-          <span class="ml-2 text-xs text-amber-700"><%= t("adminClientRelease.clear.noCommitted") %></span>
-        <% } %>
-      </form>
-    <% } %>
+    </details>
   </section>
 <% }); %>
 </div>
 
-<%# iOS 公告。iOS 没有清单这回事 —— 它的版本只走 App Store，这里发的是
-    「商店里有新版了」的一条广播，存在站点设置里，客户端启动时自己来拉。 %>
+<%# iOS 公告与 App Store 在架版本查询各自独立。 %>
 <section class="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 mt-6">
   <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
     <h2 class="text-lg font-semibold text-slate-900"><%= t("adminClientRelease.ios.heading") %></h2>
@@ -220,6 +243,14 @@
     </span>
   </div>
   <p class="text-sm text-slate-500 mb-4"><%= t("adminClientRelease.ios.lead") %></p>
+  <% if (typeof iosStoreUrl !== 'undefined') { %>
+  <div class="mb-4 flex flex-wrap items-center gap-3 rounded-lg border border-slate-200 px-3 py-2 text-sm">
+    <a href="<%= iosStoreUrl %>" target="_blank" rel="noopener" class="font-medium text-brand-700 hover:underline"><%= t("adminClientRelease.ios.storeRelease") %> ↗</a>
+    <span class="text-slate-600 tabular-nums" role="status" id="ios-store-result">—</span>
+    <button class="ml-auto rounded-lg border border-slate-300 px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+            type="button" id="ios-store-check" data-wait="<%= t("adminUpdate.check.buttonRunning") %>" data-failed="<%= t("adminUpdate.check.failed") %>"><%= t("adminUpdate.check.button") %></button>
+  </div>
+  <% } %>
 
   <%# 自检：接口实际会返回的那一份。表单里填了 ≠ 在播 —— 版本号形态不对
       这类问题在这里直接现形。 %>
@@ -274,6 +305,30 @@
 
 <script nonce="<%= typeof cspNonce !== 'undefined' ? cspNonce : '' %>">
 (function () {
+  const checkStore = document.getElementById('ios-store-check');
+  const storeResult = document.getElementById('ios-store-result');
+  async function refreshStore() {
+    checkStore.disabled = true;
+    storeResult.textContent = checkStore.dataset.wait;
+    try {
+      const response = await fetch('/admin/client-release/ios-store', {
+        credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(5000),
+      });
+      if (!response.ok) throw new Error();
+      const info = await response.json();
+      if (!info.version || !info.checkedAt) throw new Error();
+      const checked = new Date(info.checkedAt).toLocaleString();
+      storeResult.textContent = (info.stale ? checkStore.dataset.failed + ' · ' : '') + 'v' + info.version + ' · ' + checked;
+    } catch {
+      storeResult.textContent = checkStore.dataset.failed;
+    } finally {
+      checkStore.disabled = false;
+    }
+  }
+  if (checkStore) {
+    checkStore.addEventListener('click', refreshStore);
+    refreshStore();
+  }
   var CSRF = <%- JSON.stringify(csrfToken) %>;
   var MAX = <%= maxBinaryBytes %>;
   var T = {

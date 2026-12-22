@@ -38,6 +38,14 @@ describe("admin update detection", () => {
     const { installed } = await repository(); const result = await checkForUpdates("origin", installed);
     expect(result.behind).toBe(0); expect(result.remoteSha).toBe(result.currentSha);
   });
+  it("shows local paths that need attention without reading file contents", async () => {
+    const { installed } = await repository();
+    await writeFile(path.join(installed, "version"), "local edits");
+    await writeFile(path.join(installed, "本地配置.txt"), "private contents");
+    const result = await checkForUpdates("origin", installed);
+    expect(result.hasLocalChanges).toBe(true);
+    expect(result.localChanges).toEqual(["M version", "?? 本地配置.txt"]);
+  });
   it("surfaces missing remote branches instead of claiming there are no updates", async () => {
     const { installed } = await repository(); vi.stubEnv("UPDATE_BRANCH", "missing");
     await expect(checkForUpdates("origin", installed)).rejects.toThrow();
