@@ -2218,6 +2218,7 @@ export const zhTW: Partial<Record<TranslationKey, string>> = {
   "adminClientRelease.badge.partial": "上傳殘留",
   "adminClientRelease.badge.unservable": "檔名發不出去",
   "adminClientRelease.badge.unreferenced": "清單沒引用它",
+  "adminClientRelease.badge.shaMismatch": "SHA-256 與清單不符，已停用",
   "adminClientRelease.badge.sizeMismatch": "大小和清單對不上",
   "adminClientRelease.badge.inUse": "正在用",
   "adminClientRelease.binary.deleteConfirm": "刪除 {name}？",

@@ -30,7 +30,7 @@ import view from "@fastify/view";
 import ejs from "ejs";
 import path from "node:path";
 import { createHash, createHmac } from "node:crypto";
-import { readFile, writeFile, rm, mkdir, readdir } from "node:fs/promises";
+import { readFile, writeFile, rm, mkdir, readdir, rmdir } from "node:fs/promises";
 import { ensureSchema, resetDb, db, schema, makeUser } from "./harness.js";
 import { newSessionId } from "../../src/lib/ids.js";
 
@@ -109,12 +109,12 @@ async function upload(s: { cookie: string; csrf: string }, filename: string, con
 }
 
 /** 清单里写 sha256 为 declaredSha（空串 = 清单没写哈希）。 */
-async function writeManifest(declaredSha: string) {
+async function writeManifest(declaredSha: string, sizeBytes = BODY.length) {
   await mkdir(path.dirname(MANIFEST), { recursive: true });
   await writeFile(MANIFEST, JSON.stringify({
     versionCode: 999, versionName: "9.9.9", releasedAt: "2026-01-01T00:00:00Z",
     notes: "", mandatory: false,
-    assets: { mac: { filename: DMG, downloadUrl: GITHUB_URL, sha256: declaredSha, sizeBytes: BODY.length } },
+    assets: { mac: { filename: DMG, downloadUrl: GITHUB_URL, sha256: declaredSha, sizeBytes } },
   }), "utf8");
 }
 
@@ -151,6 +151,64 @@ afterEach(async () => {
 });
 
 describe("上传安装包", () => {
+  it("空文件和字节数不符的包不能替换已有文件", async () => {
+    const s = await loginAs((await makeUser("a@example.com", { isAdmin: true })).id);
+    const old = Buffer.from("retained");
+    await writeFile(path.join(DIR, DMG), old);
+    await writeManifest(SHA, BODY.length + 1);
+    expect((await upload(s, DMG, BODY)).statusCode).toBe(409);
+    expect((await upload(s, DMG, Buffer.alloc(0))).statusCode).toBe(400);
+    expect(await readFile(path.join(DIR, DMG))).toEqual(old);
+    expect((await dirNames()).filter(n => n.endsWith(".part"))).toEqual([]);
+  });
+
+  it("落盘失败时清掉临时文件并允许重试", async () => {
+    const s = await loginAs((await makeUser("a@example.com", { isAdmin: true })).id);
+    const dest = path.join(DIR, DMG);
+    await mkdir(dest);
+    try {
+      const response = await upload(s, DMG, BODY);
+      expect(response.statusCode).toBe(500);
+      expect(response.body).not.toContain(DIR);
+      expect((await dirNames()).filter(n => n.endsWith(".part"))).toEqual([]);
+    } finally { await rmdir(dest); }
+    expect((await upload(s, DMG, BODY)).statusCode).toBe(200);
+  });
+
+  it("清单核验期间禁止同名重传、删除现有包或删除正在使用的临时文件", async () => {
+    const s = await loginAs((await makeUser("a@example.com", { isAdmin: true })).id);
+    const { releaseStore } = await import("../../src/lib/desktop_release.js");
+    const live = await releaseStore.getLatestRelease();
+    await writeFile(path.join(DIR, DMG), BODY);
+    let finish!: () => void;
+    const gate = new Promise<void>(resolve => { finish = resolve; });
+    const check = vi.spyOn(releaseStore, "getLatestRelease").mockImplementationOnce(async () => {
+      await gate;
+      return live;
+    });
+    const first = upload(s, DMG, BODY);
+    try {
+      await vi.waitFor(() => expect(check).toHaveBeenCalledOnce());
+      const part = (await dirNames()).find(n => n.endsWith(".part"));
+      expect(part).toBeDefined();
+      expect((await upload(s, DMG, BODY)).statusCode).toBe(409);
+      for (const name of [DMG, part!]) {
+        const result = await app.inject({
+          method: "POST", url: `/admin/client-release/desktop/binary/${name}/delete`,
+          headers: { cookie: s.cookie, "content-type": "application/x-www-form-urlencoded" },
+          payload: new URLSearchParams({ _csrf: s.csrf }).toString(),
+        });
+        expect(redirectFlash(result).error).toBeTruthy();
+        expect(await dirNames()).toContain(name);
+      }
+    } finally {
+      finish();
+      check.mockRestore();
+      expect((await first).statusCode).toBe(200);
+    }
+    expect((await upload(s, DMG, BODY)).statusCode).toBe(200);
+  });
+
   it("传一个和清单对得上的包 → 落盘，而且 **App 的更新接口改指本站**", async () => {
     const admin = await makeUser("a@example.com", { isAdmin: true });
     const s = await loginAs(admin.id);
@@ -329,20 +387,21 @@ describe("上传安装包", () => {
 
       // 断言一：锁放掉了 —— 用「同名还能不能再传」来验，不去读那个 Set。
       // 读内部状态的话，把锁换成别的实现这条就瞎了。
+      const retry = multipartBody(DMG, BODY);
       const again = await server.inject({
         method: "POST", url: "/admin/client-release/desktop/binary",
         headers: {
           cookie: `bwc_sid=${encodeURIComponent(server.signCookie(s2.raw))}`,
           "x-csrf-token": s2.csrf,
-          "content-type": multipartBody(DMG, BODY).contentType,
+          "content-type": retry.contentType,
         },
-        payload: multipartBody(DMG, BODY).payload,
+        payload: retry.payload,
       });
       expect(
         again.statusCode,
         `断线之后同名再传撞 409 —— 锁没放掉，那个文件名在重启前永远传不了，` +
           `而页面上看不到锁，站长没有任何线索。响应: ${again.body.slice(0, 200)}`,
-      ).not.toBe(409);
+      ).toBe(200);
 
       // 断言二：临时文件清掉了 —— 否则传几次断几次就把盘塞满。
       expect(

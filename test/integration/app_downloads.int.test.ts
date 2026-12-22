@@ -18,8 +18,9 @@ vi.mock("../../src/db/client.js", async () => {
 });
 
 import Fastify, { type FastifyInstance } from "fastify";
+import { createHash } from "node:crypto";
 import path from "node:path";
-import { writeFile, rm, mkdir } from "node:fs/promises";
+import { writeFile, rm, mkdir, symlink } from "node:fs/promises";
 import { ensureSchema, resetDb, pg } from "./harness.js";
 
 process.env.PUBLIC_BASE_URL ??= "http://localhost:3000";
@@ -34,6 +35,7 @@ const DMG = "ByWaveCalendar-9.9.9-arm64.dmg";
 const GITHUB_URL = `https://github.com/example/repo/releases/download/v9.9.9/${DMG}`;
 /** 造一个够大的假包 —— Range 用例要能切出有意义的区间。 */
 const CONTENT = Buffer.from("A".repeat(10_000));
+const SHA256 = createHash("sha256").update(CONTENT).digest("hex");
 
 let app: FastifyInstance;
 
@@ -68,7 +70,7 @@ async function writeManifest() {
   await writeFile(MANIFEST, JSON.stringify({
     versionCode: 999, versionName: "9.9.9", releasedAt: "2026-01-01T00:00:00Z",
     notes: "", mandatory: false, minSupportedVersionCode: 42,
-    assets: { mac: { filename: DMG, downloadUrl: GITHUB_URL, sha256: "a".repeat(64), sizeBytes: CONTENT.length } },
+    assets: { mac: { filename: DMG, downloadUrl: GITHUB_URL, sha256: SHA256, sizeBytes: CONTENT.length } },
   }), "utf8");
 }
 
@@ -118,11 +120,38 @@ describe("App 的更新接口要认本站的包", () => {
         "「从本站发包」只兑现了网页那一半，已装机的老用户一个都没受益",
     ).toContain("/downloads/desktop/");
     expect(url).not.toContain("github.com");
+    const latest = await app.inject({ url: "/api/app/desktop/latest", headers: { host: "alt.example.test" } });
+    expect(latest.json().assets.mac.url).toBe(new URL(`/downloads/desktop/${DMG}`, process.env.PUBLIC_BASE_URL).href);
   });
 
   it("0 字节的文件不算数（上传半途留下的壳）", async () => {
     await putBinary(Buffer.alloc(0));
     expect(await macUrl(), "空文件被当成「本站有」，用户会下到一个空包").toBe(GITHUB_URL);
+  });
+
+  it("副本损坏后改发上游地址，直接访问原下载地址也返回 404", async () => {
+    await putBinary();
+    expect(await macUrl()).toContain(`/downloads/desktop/${DMG}`);
+    await putBinary(Buffer.alloc(CONTENT.length, 66));
+    expect(await macAsset()).toMatchObject({ url: GITHUB_URL, fallbackUrl: "" });
+    for (const method of ["GET", "HEAD"] as const) {
+      const result = await app.inject({ method, url: `/downloads/desktop/${DMG}` });
+      expect(result.statusCode).toBe(404);
+    }
+  });
+
+  it("清单内容匹配的符号链接也不能用作安装包", async () => {
+    await mkdir(DESKTOP_DIR, { recursive: true });
+    const target = path.join(DESKTOP_DIR, DMG + ".source");
+    await writeFile(target, CONTENT);
+    try {
+      await symlink(target, path.join(DESKTOP_DIR, DMG));
+      expect(await macUrl()).toBe(GITHUB_URL);
+      const response = await app.inject({ method: "GET", url: `/downloads/desktop/${DMG}` });
+      expect(response.statusCode).toBe(404);
+    } finally {
+      await rm(target, { force: true });
+    }
   });
 
   it("备选地址也要给到 App —— 网页早就两个都摆出来了，App 只拿主地址等于本站一断就没路", async () => {
@@ -161,7 +190,7 @@ describe("安卓的更新接口同样要把备选地址给全", () => {
     await mkdir(path.dirname(APK_MANIFEST), { recursive: true });
     await writeFile(APK_MANIFEST, JSON.stringify({
       versionCode: 999, versionName: "9.9.9", filename: APK, downloadUrl: APK_GITHUB_URL,
-      sha256: "b".repeat(64), sizeBytes: CONTENT.length, releasedAt: "2026-01-01T00:00:00Z",
+      sha256: SHA256, sizeBytes: CONTENT.length, releasedAt: "2026-01-01T00:00:00Z",
       notes: "", mandatory: false, minSupportedVersionCode: 7,
     }), "utf8");
   }
@@ -195,6 +224,19 @@ describe("安卓的更新接口同样要把备选地址给全", () => {
     expect(b.url).toContain(`/downloads/android/${APK}`);
     expect(b.fallbackUrl, "本站一断，App 必须还有 GitHub 这条路").toBe(APK_GITHUB_URL);
   });
+
+  it("APK 的长度或内容不匹配时回退到上游，修复后恢复本站下载", async () => {
+    await mkdir(APK_DIR, { recursive: true });
+    const file = path.join(APK_DIR, APK);
+    for (const invalid of [CONTENT.subarray(0, -1), Buffer.alloc(CONTENT.length)]) {
+      await writeFile(file, invalid);
+      expect(await androidLatest()).toMatchObject({ url: APK_GITHUB_URL, fallbackUrl: "" });
+      const result = await app.inject({ method: "GET", url: `/downloads/android/${APK}` });
+      expect(result.statusCode).toBe(404);
+    }
+    await writeFile(file, CONTENT);
+    expect((await androidLatest()).url).toContain(`/downloads/android/${APK}`);
+  });
 });
 
 describe("发文件这条路要能被 100MB 级别的下载真的用上", () => {
@@ -205,6 +247,23 @@ describe("发文件这条路要能被 100MB 级别的下载真的用上", () => 
     expect(res.statusCode).toBe(200);
     expect(res.rawPayload.length, "发出去的字节数和文件大小对不上").toBe(CONTENT.length);
     expect(res.headers["content-length"]).toBe(String(CONTENT.length));
+  });
+
+  it("缓存命中免传文件，续传时版本变化则返回完整新包", async () => {
+    const url = `/downloads/desktop/${DMG}`;
+    const head = await app.inject({ method: "HEAD", url });
+    const etag = String(head.headers.etag);
+    expect(etag).toBe(`"sha256-${SHA256}"`);
+    expect(head.headers["cache-control"]).toContain("must-revalidate");
+    const retained = await app.inject({ url, headers: { "if-none-match": etag } });
+    expect(retained.statusCode).toBe(304);
+    expect(retained.rawPayload.length).toBe(0);
+    const valid = await app.inject({ url, headers: { "if-range": etag, range: "bytes=42-" } });
+    expect(valid.statusCode).toBe(206);
+    expect(valid.rawPayload).toEqual(CONTENT.subarray(42));
+    const updated = await app.inject({ url, headers: { "if-range": '"old"', range: "bytes=42-" } });
+    expect(updated.statusCode).toBe(200);
+    expect(updated.rawPayload).toEqual(CONTENT);
   });
 
   it("无条件发 Accept-Ranges —— 不发这个头，客户端根本不会尝试续传", async () => {

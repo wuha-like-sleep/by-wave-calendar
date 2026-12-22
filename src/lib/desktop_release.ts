@@ -19,6 +19,7 @@
 // for hotfix staging without a code change.
 
 import { clientReleaseStore } from "./client_release_store.js";
+import { checkLocalInstaller, type InstallerIntegrity } from "./local_installer.js";
 import path from "node:path";
 import { normalizeGraceDays, normalizeRolloutPercent } from "./rollout.js";
 
@@ -107,19 +108,10 @@ export function parseDesktopManifest(raw: unknown, fallbackReleasedAt: string): 
 export const releaseStore = clientReleaseStore("desktop", parseDesktopManifest);
 export const getLatestRelease = releaseStore.getLatestRelease;
 
-/**
- * 这台服务器上到底有没有这个安装包 —— **真的 stat 一次**。
- *
- * 不能靠「清单里有 filename」推断:清单是上游给的,filename 一定有,
- * 而文件在不在这台服务器上完全是另一回事。推断的话用户点了会撞 404。
- * 0 字节也不算 —— 那是上传半途留下的壳。
- */
-export async function hasLocalBinary(filename: string | undefined | null): Promise<boolean> {
+export async function hasLocalBinary(filename: string | undefined | null, expected?: InstallerIntegrity): Promise<boolean> {
   if (!filename || !isServableBinaryName(filename)) return false;
   const abs = binaryPathFor(filename);
-  if (!abs) return false;
-  const { stat } = await import("node:fs/promises");
-  return stat(abs).then((st) => st.isFile() && st.size > 0).catch(() => false);
+  return abs !== null && await checkLocalInstaller(abs, expected) === "ok";
 }
 
 /**
@@ -137,10 +129,10 @@ export async function hasLocalBinary(filename: string | undefined | null): Promi
  */
 export async function resolveAssetUrls(
   origin: string,
-  a: { downloadUrl?: string; filename?: string } | undefined,
+  a: Partial<DesktopReleaseAsset> | undefined,
 ): Promise<[string, string]> {
   if (!a) return ["", ""];
-  const local = await hasLocalBinary(a.filename)
+  const local = await hasLocalBinary(a.filename, a)
     ? `${origin}/downloads/desktop/${encodeURIComponent(a.filename!)}`
     : "";
   if (local) return [local, a.downloadUrl || ""];

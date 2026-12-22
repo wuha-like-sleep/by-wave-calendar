@@ -26,6 +26,7 @@ import cookie from "@fastify/cookie";
 import formbody from "@fastify/formbody";
 import view from "@fastify/view";
 import ejs from "ejs";
+import { createHash } from "node:crypto";
 import path from "node:path";
 import { writeFile, rm, mkdir } from "node:fs/promises";
 import { ensureSchema, resetDb, pg } from "./harness.js";
@@ -40,6 +41,8 @@ const VIEWS = path.resolve("src/views");
 const DESKTOP_DIR = path.resolve("data/desktop-binaries");
 const MANIFEST = path.resolve("data/app-desktop-manifest.json");
 const DMG = "ByWaveCalendar-9.9.9-arm64.dmg";
+const CONTENT = Buffer.from("desktop-installer-fixture");
+const SHA256 = createHash("sha256").update(CONTENT).digest("hex");
 const GITHUB_URL = `https://github.com/example/repo/releases/download/v9.9.9/${DMG}`;
 
 let app: FastifyInstance;
@@ -69,7 +72,7 @@ async function writeManifest() {
   await writeFile(MANIFEST, JSON.stringify({
     versionCode: 999, versionName: "9.9.9", releasedAt: "2026-01-01T00:00:00Z",
     notes: "", mandatory: false,
-    assets: { mac: { filename: DMG, downloadUrl: GITHUB_URL, sha256: "a".repeat(64), sizeBytes: 123 } },
+    assets: { mac: { filename: DMG, downloadUrl: GITHUB_URL, sha256: SHA256, sizeBytes: CONTENT.length } },
   }), "utf8");
 }
 
@@ -94,7 +97,7 @@ afterEach(async () => {
   await rm(MANIFEST, { force: true });
 });
 
-describe("下载页：本站有文件就本站优先，GitHub 作备选", () => {
+describe("下载页：本站副本通过校验后优先，GitHub 作备选", () => {
   it("清单不可用时只提供发行页，不显示虚构的版本号和预计日期", async () => {
     const android = await import("../../src/lib/android_release.js");
     const desktop = await import("../../src/lib/desktop_release.js");
@@ -133,7 +136,7 @@ describe("下载页：本站有文件就本站优先，GitHub 作备选", () => 
 
   it("把文件真的放上去 → 主链接变成本站路径", async () => {
     await mkdir(DESKTOP_DIR, { recursive: true });
-    await writeFile(path.join(DESKTOP_DIR, DMG), "not-a-real-dmg-but-a-real-file", "utf8");
+    await writeFile(path.join(DESKTOP_DIR, DMG), CONTENT);
     const html = await downloadHtml();
     expect(
       html,
@@ -143,21 +146,25 @@ describe("下载页：本站有文件就本站优先，GitHub 作备选", () => 
 
   it("本站有文件时，GitHub 仍然作为备选出现（下不动本站的人有退路）", async () => {
     await mkdir(DESKTOP_DIR, { recursive: true });
-    await writeFile(path.join(DESKTOP_DIR, DMG), "x", "utf8");
+    await writeFile(path.join(DESKTOP_DIR, DMG), CONTENT);
     const html = await downloadHtml();
     expect(html).toContain(`/downloads/desktop/${DMG}`);
     expect(html, "本站优先之后就把 GitHub 那条路彻底藏了 —— 本站下不动的人没退路").toContain(GITHUB_URL);
   });
 
-  // 名字只说它实际测的那一件事。第一版叫「半截传上来的文件比没有还糟」,
-  // 而写进去的是 0 字节 —— 标题里说的那个场景(50MB 的半截包)一次都没被覆盖,
-  // 而它确实能一路通过(判据是 size > 0)。
-  //
-  // 那个场景现在是**结构上不会发生**的:后台上传走 .part → 校验 → rename,
-  // 半截文件永远不会以最终名字存在(见 admin_binary_upload.int.test.ts 的
-  // 「同名重传被拒时线上那份一个字节都没变」)。只有人绕过后台直接往目录里
-  // 塞半截文件才会出现,那种情况下判据要改成「大小 == 清单里写的」——
-  // 还没做,别让这条用例的名字假装已经做了。
+  it("本地副本截断或被同长度的其他文件替换时只展示上游链接", async () => {
+    await mkdir(DESKTOP_DIR, { recursive: true });
+    const file = path.join(DESKTOP_DIR, DMG);
+    await writeFile(file, CONTENT);
+    expect(await downloadHtml()).toContain(`/downloads/desktop/${DMG}`);
+    for (const invalid of [CONTENT.subarray(0, -1), Buffer.alloc(CONTENT.length)]) {
+      await writeFile(file, invalid);
+      const html = await downloadHtml();
+      expect(html).not.toContain(`/downloads/desktop/${DMG}`);
+      expect(html).toContain(GITHUB_URL);
+    }
+  });
+
   it("0 字节的文件不算数", async () => {
     await mkdir(DESKTOP_DIR, { recursive: true });
     await writeFile(path.join(DESKTOP_DIR, DMG), "", "utf8");

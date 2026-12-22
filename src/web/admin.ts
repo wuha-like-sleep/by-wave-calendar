@@ -8,6 +8,8 @@ import { z } from "zod";
 import { and, asc, desc, eq, gte, ilike, inArray, isNotNull, isNull, like, ne, or, sql } from "drizzle-orm";
 import { mkdir, writeFile, unlink, mkdtemp, rm } from "node:fs/promises";
 import { createWriteStream } from "node:fs";
+import { pipeline } from "node:stream/promises";
+import { checkLocalInstaller } from "../lib/local_installer.js";
 import { createHash, randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -3862,24 +3864,25 @@ export async function adminRoutes(app: FastifyInstance) {
     }
     const out: Array<{
       name: string; size: number; referenced: boolean; sizeMatches: boolean | null;
-      servable: boolean; partial: boolean;
+      servable: boolean; partial: boolean; busy: boolean; shaMismatch: boolean;
     }> = [];
     let total = 0;
     for (const name of names.sort()) {
       // .part 是上传中途的临时文件 —— 单独标出来,别让人以为那是个可用的包。
       const partial = name.endsWith(".part");
-      const st = await fs.stat(path.join(dir, name)).catch(() => null);
+      const st = await fs.lstat(path.join(dir, name)).catch(() => null);
       if (!st || !st.isFile()) continue;
       total += st.size;
       const w = wanted.get(name);
+      const integrity = w ? await checkLocalInstaller(path.join(dir, name), w) : "ok";
       out.push({
         name, size: st.size, partial,
+        busy: binaryUploadsInFlight.has(platform + "/" + name),
         referenced: !!w,
-        // 只比大小,不在列表页重算 109MB 的 sha256(那会卡住整个后台)。
-        sizeMatches: w ? (w.sizeBytes > 0 ? st.size === w.sizeBytes : null) : null,
-        servable: platform === "android"
-          ? android.isServableApkName(name)
-          : desktop.isServableBinaryName(name),
+        sizeMatches: w ? integrity !== "sizeMismatch" : null,
+        shaMismatch: integrity === "shaMismatch",
+        servable: (platform === "android" ? android.isServableApkName(name) : desktop.isServableBinaryName(name))
+          && (integrity === "ok" || integrity === "sizeMismatch" || integrity === "shaMismatch"),
       });
     }
     return { dir, files: out, totalBytes: total };
@@ -3918,14 +3921,15 @@ export async function adminRoutes(app: FastifyInstance) {
       ? android.isServableApkName(n) : desktop.isServableBinaryName(n);
 
     const fs = await import("node:fs/promises");
-    await mkdir(dir, { recursive: true });
-
     let saved: { name: string; size: number; sha256: string } | null = null;
-    let rejected: { code: number; msg: string } | null = null;
+    let declared: { sha256: string; sizeBytes: number } | undefined;
+    let rejected: { code: number; msg: string; reason?: string } | null = null;
     let tmpPath: string | null = null;
     let lockedName: string | null = null;
+    let lockedPart: string | null = null;
 
     try {
+      await mkdir(dir, { recursive: true });
       const parts = req.parts({
         limits: {
           fileSize: MAX_BINARY_BYTES,
@@ -3956,37 +3960,41 @@ export async function adminRoutes(app: FastifyInstance) {
         binaryUploadsInFlight.add(lockedName);
 
         // 临时文件落在**目标目录旁边**:同目录 rename 才是原子的,也不跨设备。
-        const rand = randomBytes(6).toString("hex");
-        tmpPath = path.join(dir, `.upload-${rand}.part`);
+        const partName = `.upload-${randomBytes(6).toString("hex")}.part`;
+        const candidate = path.join(dir, partName);
+        const handle = await fs.open(candidate, "wx", 0o600);
+        tmpPath = candidate;
+        lockedPart = platform + "/" + partName;
+        binaryUploadsInFlight.add(lockedPart);
         const hash = createHash("sha256");
         let bytes = 0;
-        const ws = createWriteStream(tmpPath);
+        // 同一轮事件循环注册计数和落盘，避免文件流提前进入 flowing 状态而漏写开头。
+        const ws = handle.createWriteStream();
         part.file.on("data", (c: Buffer) => { bytes += c.length; hash.update(c); });
-        // **用 stream/promises 的 pipeline,不要手写 pipe + on('finish')。**
-        //
-        // 手写那版在「客户端中途断开」这条路上既不 resolve 也不 reject:
-        // @fastify/multipart 在 request 的 'close' 里调 currentFile.destroy()
-        // **不带错误**,于是源流只发 'close' 不发 'error';而 Node 的 pipe()
-        // 不监听源的 'close',写流既不会 end 也不会 finish。三个 settle 分支
-        // 一个都到不了,那个 await 永远挂着。
-        //
-        // 后果不是「这次传失败」,是**锁永远删不掉**(下面的 finally 到不了),
-        // 那个文件名从此每次重传都撞 409「正在被另一个上传占用」——
-        // 而实际上没有任何人在传,站长只能重启服务,也就是回到这一页想消灭的
-        // 那个宝塔/SSH。顺带还漏一个 .part 文件和一个一直开着的写句柄。
-        //
-        // 而触发条件正是这个功能的日常:109MB 传到一半关标签页、或者网断一下。
-        // pipeline 会在源被 destroy 时以 ERR_STREAM_PREMATURE_CLOSE 结束,
-        // 并且负责把两端都收干净。
-        const { pipeline } = await import("node:stream/promises");
         await pipeline(part.file, ws);
-        // **唯一真正生效的超限判据。** 别在旁边再写「双保险」——
-        // 那两道实测都不响,留着只会让人以为有冗余而把这一道删掉。
         if ((part.file as unknown as { truncated?: boolean }).truncated) {
           rejected = { code: 413, msg: tr(req, "adminClientRelease.flash.uploadTooBig", { mb: Math.round(MAX_BINARY_BYTES / 1048576) }) };
           continue;
         }
         saved = { name: fname, size: bytes, sha256: hash.digest("hex") };
+      }
+      if (!rejected && saved && tmpPath) {
+        const rel = await clientStores[platform].getLatestRelease();
+        const name = saved.name;
+        const assets = rel && "assets" in rel ? Object.values(rel.assets) : [rel];
+        declared = assets.find(a => a?.filename === name) ?? undefined;
+        if (!saved.size) {
+          rejected = { code: 400, msg: tr(req, "adminClientRelease.flash.uploadNoFile") };
+        } else if (declared?.sha256 && declared.sha256.toLowerCase() !== saved.sha256) {
+          rejected = { code: 409, reason: "sha256_mismatch",
+            msg: tr(req, "adminClientRelease.flash.shaMismatch", { declared: declared.sha256, saved: saved.sha256 }) };
+        } else if (declared && declared.sizeBytes > 0 && declared.sizeBytes !== saved.size) {
+          rejected = { code: 409, reason: "size_mismatch", msg: tr(req, "adminClientRelease.badge.sizeMismatch") };
+        } else {
+          // 同名文件一直锁到校验和原子替换结束，失败时保留原来的安装包。
+          await fs.rename(tmpPath, path.join(dir, name));
+          tmpPath = null;
+        }
       }
     } catch (err) {
       // 超大文件排在最后一个 part 时,插件的 RequestFileTooLargeError 是从
@@ -4002,56 +4010,23 @@ export async function adminRoutes(app: FastifyInstance) {
         // 盘满。errno 原文对站长毫无意义,而这件事他一看就知道怎么办。
         rejected = { code: 507, msg: tr(req, "adminClientRelease.flash.uploadNoSpace") };
       } else {
-        rejected = { code: 500, msg: e.message || tr(req, "adminClientRelease.flash.uploadFailed") };
+        req.log.error({ err }, "Could not save uploaded installer");
+        rejected = { code: 500, msg: tr(req, "adminClientRelease.flash.uploadFailed") };
       }
     } finally {
-      // 无论走哪条路都必须释放 —— 漏一次,那个文件名在进程重启之前
-      // 永远传不了,而页面上看不到锁,站长没有任何线索。
+      if (tmpPath) await fs.unlink(tmpPath).catch(err => req.log.warn({ err }, "Could not clean up installer"));
+      if (lockedPart) binaryUploadsInFlight.delete(lockedPart);
       if (lockedName) binaryUploadsInFlight.delete(lockedName);
     }
 
-    const cleanup = async () => { if (tmpPath) await fs.unlink(tmpPath).catch(() => undefined); };
-
     if (rejected || !saved) {
-      await cleanup();
       const r = rejected ?? { code: 400, msg: tr(req, "adminClientRelease.flash.uploadNoFile") };
       await audit(req, u.id, "app_binary.upload_rejected", {
-        targetType: "client_release", targetId: platform, details: { reason: r.msg.slice(0, 200) },
+        targetType: "client_release", targetId: platform,
+        details: { reason: r.reason ?? r.msg.slice(0, 200), file: saved?.name },
       });
       return reply.code(r.code).send({ ok: false, error: r.msg });
     }
-
-    // ── 最值钱的一步:和清单比对 ──
-    const rel = platform === "android"
-      ? await android.getLatestRelease()
-      : await desktop.getLatestRelease();
-    let declared: { sha256: string; sizeBytes: number } | null = null;
-    if (rel) {
-      if (platform === "android") {
-        const r = rel as { filename: string; sha256: string; sizeBytes: number };
-        if (r.filename === saved.name) declared = { sha256: r.sha256, sizeBytes: r.sizeBytes };
-      } else {
-        for (const a of Object.values((rel as { assets: Record<string, { filename: string; sha256: string; sizeBytes: number }> }).assets)) {
-          if (a?.filename === saved.name) declared = { sha256: a.sha256, sizeBytes: a.sizeBytes };
-        }
-      }
-    }
-    if (declared && declared.sha256 && declared.sha256.toLowerCase() !== saved.sha256) {
-      await cleanup();
-      await audit(req, u.id, "app_binary.upload_rejected", {
-        targetType: "client_release", targetId: platform,
-        details: { reason: "sha256_mismatch", file: saved.name },
-      });
-      return reply.code(409).send({
-        ok: false,
-        error: tr(req, "adminClientRelease.flash.shaMismatch", { declared: declared.sha256, saved: saved.sha256 }),
-      });
-    }
-
-    // 校验过了才原子落位。线上那份在这之前一个字节都没动过。
-    const finalPath = path.join(dir, saved.name);
-    await fs.rename(tmpPath!, finalPath);
-    tmpPath = null;
 
     await audit(req, u.id, "app_binary.upload", {
       targetType: "client_release", targetId: platform,
@@ -4090,7 +4065,21 @@ export async function adminRoutes(app: FastifyInstance) {
       const full = path.join(BIN_DIRS[p.data], name);
       // 二次确认没跑出目录:path.join 对 .. 不设防,判据在上面,这里兜底。
       if (!full.startsWith(BIN_DIRS[p.data] + path.sep)) return reply.code(400).send("invalid_filename");
-      await unlink(full).catch(() => undefined);
+      const key = p.data + "/" + name;
+      if (binaryUploadsInFlight.has(key)) {
+        return redirectWithFlash(reply, "/admin/client-release?error=" + encodeURIComponent(tr(req, "adminClientRelease.flash.uploadBusy", { name })));
+      }
+      binaryUploadsInFlight.add(key);
+      try {
+        await unlink(full);
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+          req.log.error({ err }, "Could not delete installer");
+          return redirectWithFlash(reply, "/admin/client-release?error=" + encodeURIComponent(tr(req, "adminClientRelease.flash.saveFailed")));
+        }
+      } finally {
+        binaryUploadsInFlight.delete(key);
+      }
       await audit(req, u.id, "app_binary.delete", {
         targetType: "client_release", targetId: p.data, details: { file: name },
       });

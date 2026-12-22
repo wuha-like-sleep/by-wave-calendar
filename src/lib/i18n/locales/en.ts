@@ -2240,6 +2240,7 @@ export const en = {
   "adminClientRelease.badge.partial": "Upload leftover",
   "adminClientRelease.badge.unservable": "File name cannot be served",
   "adminClientRelease.badge.unreferenced": "Not referenced by the manifest",
+  "adminClientRelease.badge.shaMismatch": "SHA-256 mismatch. File disabled.",
   "adminClientRelease.badge.sizeMismatch": "Size differs from the manifest",
   "adminClientRelease.badge.inUse": "In use",
   "adminClientRelease.binary.deleteConfirm": "Delete {name}?",

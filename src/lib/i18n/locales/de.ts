@@ -2232,6 +2232,7 @@ export const de: Partial<Record<TranslationKey, string>> = {
   "adminClientRelease.badge.partial": "Upload-Überrest",
   "adminClientRelease.badge.unservable": "Dateiname nicht auslieferbar",
   "adminClientRelease.badge.unreferenced": "Manifest verweist nicht darauf",
+  "adminClientRelease.badge.shaMismatch": "SHA-256 stimmt nicht überein. Datei deaktiviert.",
   "adminClientRelease.badge.sizeMismatch": "Größe weicht vom Manifest ab",
   "adminClientRelease.badge.inUse": "In Verwendung",
   "adminClientRelease.binary.deleteConfirm": "{name} löschen?",

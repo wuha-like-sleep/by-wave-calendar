@@ -2232,6 +2232,7 @@ export const fr: Partial<Record<TranslationKey, string>> = {
   "adminClientRelease.badge.partial": "Reste d'envoi",
   "adminClientRelease.badge.unservable": "Nom de fichier non servable",
   "adminClientRelease.badge.unreferenced": "Non référencé par le manifeste",
+  "adminClientRelease.badge.shaMismatch": "Empreinte SHA-256 incorrecte. Fichier désactivé.",
   "adminClientRelease.badge.sizeMismatch": "Taille différente du manifeste",
   "adminClientRelease.badge.inUse": "En service",
   "adminClientRelease.binary.deleteConfirm": "Supprimer {name} ?",

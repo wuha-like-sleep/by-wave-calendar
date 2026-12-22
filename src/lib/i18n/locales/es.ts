@@ -2232,6 +2232,7 @@ export const es: Partial<Record<TranslationKey, string>> = {
   "adminClientRelease.badge.partial": "Resto de subida",
   "adminClientRelease.badge.unservable": "El nombre no se puede servir",
   "adminClientRelease.badge.unreferenced": "El manifiesto no lo referencia",
+  "adminClientRelease.badge.shaMismatch": "El SHA-256 no coincide. Archivo desactivado.",
   "adminClientRelease.badge.sizeMismatch": "El tamaño no coincide con el manifiesto",
   "adminClientRelease.badge.inUse": "En uso",
   "adminClientRelease.binary.deleteConfirm": "¿Eliminar {name}?",

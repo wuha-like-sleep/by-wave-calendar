@@ -2219,6 +2219,7 @@ export const zhCN: Partial<Record<TranslationKey, string>> = {
   "adminClientRelease.badge.partial": "上传残留",
   "adminClientRelease.badge.unservable": "文件名发不出去",
   "adminClientRelease.badge.unreferenced": "清单没引用它",
+  "adminClientRelease.badge.shaMismatch": "SHA-256 与清单不符，已停用",
   "adminClientRelease.badge.sizeMismatch": "大小和清单对不上",
   "adminClientRelease.badge.inUse": "正在用",
   "adminClientRelease.binary.deleteConfirm": "删除 {name}？",

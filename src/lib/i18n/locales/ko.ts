@@ -2232,6 +2232,7 @@ export const ko: Partial<Record<TranslationKey, string>> = {
   "adminClientRelease.badge.partial": "업로드 잔여 파일",
   "adminClientRelease.badge.unservable": "파일명을 제공할 수 없음",
   "adminClientRelease.badge.unreferenced": "매니페스트가 참조하지 않음",
+  "adminClientRelease.badge.shaMismatch": "SHA-256 불일치로 파일 사용 중지",
   "adminClientRelease.badge.sizeMismatch": "매니페스트와 크기 불일치",
   "adminClientRelease.badge.inUse": "사용 중",
   "adminClientRelease.binary.deleteConfirm": "{name}을(를) 삭제할까요?",

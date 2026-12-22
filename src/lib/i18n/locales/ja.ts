@@ -2232,6 +2232,7 @@ export const ja: Partial<Record<TranslationKey, string>> = {
   "adminClientRelease.badge.partial": "アップロード残骸",
   "adminClientRelease.badge.unservable": "ファイル名が配信できない",
   "adminClientRelease.badge.unreferenced": "マニフェスト未参照",
+  "adminClientRelease.badge.shaMismatch": "SHA-256 が一致しないため無効にしました",
   "adminClientRelease.badge.sizeMismatch": "マニフェストとサイズ不一致",
   "adminClientRelease.badge.inUse": "使用中",
   "adminClientRelease.binary.deleteConfirm": "{name} を削除しますか？",

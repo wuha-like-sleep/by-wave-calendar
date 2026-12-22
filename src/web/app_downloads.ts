@@ -29,8 +29,15 @@
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 
-/** 一次要发的那个文件。 */
-type Served = { path: string; size: number; contentType: string; filename: string };
+import { constants } from "node:fs";
+import { open } from "node:fs/promises";
+import { env } from "../env.js";
+import { checkLocalInstaller, type InstallerIntegrity } from "../lib/local_installer.js";
+
+type Served = {
+  path: string; contentType: string; filename: string;
+  expected?: InstallerIntegrity; missing: "binary_not_found" | "apk_not_found";
+};
 
 /** 解析单段 Range。返回 null = 没带 Range(发整个文件);
  *  返回 "invalid" = 带了但不合法(要回 416)。
@@ -74,37 +81,46 @@ async function sendBinary(
   s: Served,
   headOnly: boolean,
 ): Promise<FastifyReply> {
-  const fs = await import("node:fs");
-
-  // **Range 先解析、再设二进制的那几个头。** 反过来的话 416 那条路会
-  // 带着 Content-Type: application/x-apple-diskimage 去 send 一个 JSON 对象,
-  // Fastify 找不到那个类型的序列化器 → 500。实测踩过。
-  const range = parseRange(req.headers.range as string | undefined, s.size);
-  if (range === "invalid") {
+  // 同名安装包可被原子替换。校验、范围计算和响应绑定到同一已打开文件。
+  const handle = await open(s.path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(() => null);
+  if (!handle) return reply.code(404).send({ error: s.missing });
+  let streaming = false;
+  try {
+    const stat = await handle.stat({ bigint: true });
+    if (await checkLocalInstaller(s.path, s.expected, stat) !== "ok") {
+      return reply.code(404).send({ error: s.missing });
+    }
+    const size = Number(stat.size);
+    const etag = s.expected?.sha256 ? `"sha256-${s.expected.sha256.toLowerCase()}"` : "";
+    // 保持旧的固定下载地址可用，同时避免客户端缓存上一次的同名文件。
+    reply.header("Cache-Control", etag ? "public, no-cache, must-revalidate" : "no-store");
     reply.header("Accept-Ranges", "bytes");
-    reply.header("Content-Range", `bytes */${s.size}`);
-    return reply.code(416).send({ error: "range_not_satisfiable" });
-  }
-
-  reply.header("Content-Type", s.contentType);
-  reply.header("Content-Disposition", `attachment; filename="${s.filename}"`);
-  // 文件名里带版本号,所以同名即同内容 —— 可以往死里缓存。
-  reply.header("Cache-Control", "public, max-age=2592000, immutable");
-  // **无条件发**。不发这个头,客户端根本不会尝试续传,哪怕我们支持。
-  reply.header("Accept-Ranges", "bytes");
-
-  if (range) {
-    const len = range.end - range.start + 1;
-    reply.header("Content-Range", `bytes ${range.start}-${range.end}/${s.size}`);
-    reply.header("Content-Length", String(len));
-    reply.code(206);
+    if (etag) {
+      reply.header("ETag", etag);
+      const tags = req.headers["if-none-match"]?.split(",").map(t => t.trim().replace(/^W\//, ""));
+      if (tags?.includes(etag) || tags?.includes("*")) return reply.code(304).send();
+    }
+    const requested = req.headers["if-range"];
+    // 旧包续传请求不能与新版拼接。缺少可比对的强 ETag 时也从头发送。
+    const range = requested && requested !== etag ? null : parseRange(req.headers.range, size);
+    if (range === "invalid") {
+      reply.header("Content-Range", `bytes */${size}`);
+      return reply.code(416).send({ error: "range_not_satisfiable" });
+    }
+    reply.header("Content-Type", s.contentType);
+    reply.header("Content-Disposition", `attachment; filename="${s.filename}"`);
+    if (range) {
+      reply.header("Content-Range", `bytes ${range.start}-${range.end}/${size}`);
+      reply.code(206);
+    }
+    reply.header("Content-Length", String(range ? range.end - range.start + 1 : size));
     if (headOnly) return reply.send();
-    return reply.send(fs.createReadStream(s.path, { start: range.start, end: range.end }));
+    const stream = handle.createReadStream(range ?? {});
+    streaming = true;
+    return reply.send(stream);
+  } finally {
+    if (!streaming) await handle.close();
   }
-
-  reply.header("Content-Length", String(s.size));
-  if (headOnly) return reply.send();
-  return reply.send(fs.createReadStream(s.path));
 }
 
 /** 公开下载的专用桶。比普通接口宽得多(一个人连着点几次很正常),
@@ -129,6 +145,7 @@ export async function appDownloadRoutes(app: FastifyInstance) {
   const android = await import("../lib/android_release.js");
   const desktop = await import("../lib/desktop_release.js");
   const rollout = await import("../lib/rollout.js");
+  const origin = env.PUBLIC_BASE_URL.replace(/\/$/, "");
 
   // ---- 安卓：有没有新版本 ----
   // App 回到前台时轮询(客户端 6 小时节流)。versionCode 比本地大就弹更新。
@@ -150,9 +167,9 @@ export async function appDownloadRoutes(app: FastifyInstance) {
     }
     // 「本站有这个包就本站优先」—— 口径收口在 resolveApkUrls,
     // /download 网页和这条接口共用同一份。
-    // 走 req.protocol / req.hostname，不自己读转发头：那两个属性经过
-    // trustProxy 的信任判定，自己读等于把「这个包从哪下载」交给调用方决定。
-    const [url, fallbackUrl] = await android.resolveApkUrls(`${req.protocol}://${req.hostname}`, rel);
+    // 与管理后台、下载页使用相同的公开地址，包括站点的非标准端口。
+    const [url, fallbackUrl] = await android.resolveApkUrls(origin, rel);
+    if (!url) return reply.code(404).send({ error: "no_release_published" });
     return reply.send({
       versionCode: rel.versionCode, versionName: rel.versionName, url,
       // 备选地址必须一起给到 App：/download 网页早就把两个地址都摆出来了
@@ -185,14 +202,9 @@ export async function appDownloadRoutes(app: FastifyInstance) {
       }
       const full = android.apkPathFor(filename);
       if (!full) return reply.code(400).send({ error: "invalid_filename" });
-      const fsp = await import("node:fs/promises");
-      const st = await fsp.stat(full).catch(() => null);
-      // size > 0：和 /download 页面的判据对齐。0 字节是上传半途留下的壳。
-      if (!st || !st.isFile() || st.size === 0) {
-        return reply.code(404).send({ error: "apk_not_found" });
-      }
+      const rel = await android.getLatestRelease();
       return sendBinary(req, reply, {
-        path: full, size: st.size, filename,
+        path: full, filename, expected: rel?.filename === filename ? rel : undefined, missing: "apk_not_found",
         contentType: "application/vnd.android.package-archive",
       }, headOnly);
     };
@@ -221,14 +233,15 @@ export async function appDownloadRoutes(app: FastifyInstance) {
     })) {
       return reply.code(404).send({ error: "rollout_not_included" });
     }
-    const origin = `${req.protocol}://${req.hostname}`;
     const assets: Record<string, { url: string; fallbackUrl: string; mirrorUrl: string; sha256: string; sizeBytes: number }> = {};
     for (const [platform, a] of Object.entries(rel.assets)) {
       if (!a) continue;
       // 备选地址的理由同安卓那条：只给主地址，本站一断就没有第二条路。
       const [url, fallbackUrl] = await desktop.resolveAssetUrls(origin, a);
+      if (!url) continue;
       assets[platform] = { url, fallbackUrl, mirrorUrl: a.mirrorUrl, sha256: a.sha256, sizeBytes: a.sizeBytes };
     }
+    if (!Object.keys(assets).length) return reply.code(404).send({ error: "no_release_published" });
     return reply.send({
       versionCode: rel.versionCode, versionName: rel.versionName,
       releasedAt: rel.releasedAt, notes: rel.notes, mandatory: rel.mandatory,
@@ -260,13 +273,10 @@ export async function appDownloadRoutes(app: FastifyInstance) {
       }
       const full = desktop.binaryPathFor(filename);
       if (!full) return reply.code(400).send({ error: "invalid_filename" });
-      const fsp = await import("node:fs/promises");
-      const st = await fsp.stat(full).catch(() => null);
-      if (!st || !st.isFile() || st.size === 0) {
-        return reply.code(404).send({ error: "binary_not_found" });
-      }
+      const rel = await desktop.getLatestRelease();
+      const expected = Object.values(rel?.assets ?? {}).find(a => a?.filename === filename);
       return sendBinary(req, reply, {
-        path: full, size: st.size, filename,
+        path: full, filename, expected, missing: "binary_not_found",
         contentType: desktop.contentTypeForBinary(filename),
       }, headOnly);
     };

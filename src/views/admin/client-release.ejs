@@ -184,16 +184,22 @@
                 <span class="rounded-full border border-slate-300 bg-white px-2 py-0.5 text-slate-500"><%= t("adminClientRelease.badge.unreferenced") %></span>
               <% } else if (f.sizeMatches === false) { %>
                 <span class="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-amber-800"><%= t("adminClientRelease.badge.sizeMismatch") %></span>
+              <% } else if (f.shaMismatch) { %>
+                <span class="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-amber-800"><%= t("adminClientRelease.badge.shaMismatch") %></span>
               <% } else { %>
                 <span class="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-emerald-800"><%= t("adminClientRelease.badge.inUse") %></span>
               <% } %>
-              <form method="post" class="ml-auto"
-                    action="/admin/client-release/<%= p.platform %>/binary/<%= encodeURIComponent(f.name) %>/delete"
-                    data-confirm="<%= f.referenced ? t("adminClientRelease.binary.deleteConfirmReferenced", { name: f.name }) : t("adminClientRelease.binary.deleteConfirm", { name: f.name }) %>"
-                    data-confirm-danger="1" data-confirm-ok="<%= t("common.delete") %>">
-                <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
-                <button type="submit" class="text-red-600 hover:text-red-700"><%= t("common.delete") %></button>
-              </form>
+              <% if (!f.busy) { %>
+                <form method="post" class="ml-auto"
+                      action="/admin/client-release/<%= p.platform %>/binary/<%= encodeURIComponent(f.name) %>/delete"
+                      data-confirm="<%= f.referenced ? t("adminClientRelease.binary.deleteConfirmReferenced", { name: f.name }) : t("adminClientRelease.binary.deleteConfirm", { name: f.name }) %>"
+                      data-confirm-danger="1" data-confirm-ok="<%= t("common.delete") %>">
+                  <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+                  <button type="submit" class="text-red-600 hover:text-red-700"><%= t("common.delete") %></button>
+                </form>
+              <% } else { %>
+                <span class="ml-auto break-all text-amber-800"><%= t("adminClientRelease.flash.uploadBusy", { name: f.name }) %></span>
+              <% } %>
             </li>
           <% }); %>
         </ul>
@@ -205,7 +211,11 @@
           <input type="file" class="min-w-0 max-w-full text-xs" data-bwc-binary-upload="<%= p.platform %>"
                  accept="<%= p.platform === 'android' ? '.apk' : '.dmg,.msi,.deb' %>" />
         </label>
-        <p class="mt-1 text-xs text-slate-500" data-bwc-upload-status="<%= p.platform %>"><%= t("adminClientRelease.upload.hint") %></p>
+        <p role="status" class="mt-1 break-all text-xs text-slate-500" data-bwc-upload-status="<%= p.platform %>"><%= t("adminClientRelease.upload.hint") %></p>
+        <button type="button" hidden data-bwc-upload-refresh="<%= p.platform %>"
+                class="mt-2 text-xs font-medium text-brand-700 underline disabled:opacity-50 disabled:cursor-not-allowed">
+          <%= t("adminClientRelease.js.savedTail") %>
+        </button>
       </div>
     </div>
 
@@ -335,7 +345,6 @@
     starting: <%- JSON.stringify(t("adminClientRelease.js.starting")) %>,
     networkError: <%- JSON.stringify(t("adminClientRelease.js.networkError")) %>,
     saved: <%- JSON.stringify(t("adminClientRelease.js.saved")) %>,
-    savedTail: <%- JSON.stringify(t("adminClientRelease.js.savedTail")) %>,
     savedUnverified: <%- JSON.stringify(t("adminClientRelease.js.savedUnverified")) %>,
     savedUnreferenced: <%- JSON.stringify(t("adminClientRelease.js.savedUnreferenced")) %>,
     failed: <%- JSON.stringify(t("adminClientRelease.js.failed")) %>,
@@ -348,22 +357,35 @@
 
   function mb(n) { return (n / 1048576).toFixed(1) + ' MB'; }
 
+  // 各平台可以并行上传。刷新由管理员决定，避免丢掉其他表单里的草稿。
+  const uploads = new Set();
+  const refreshButtons = document.querySelectorAll('[data-bwc-upload-refresh]');
+  refreshButtons.forEach(function (button) {
+    button.addEventListener('click', function () {
+      if (!uploads.size) window.location.reload();
+    });
+  });
+  function updateRefreshButtons() {
+    refreshButtons.forEach(function (button) { button.disabled = uploads.size > 0; });
+  }
+
   document.addEventListener('change', function (ev) {
     var input = ev.target;
     if (!input || !input.dataset || !input.dataset.bwcBinaryUpload) return;
     var platform = input.dataset.bwcBinaryUpload;
+    if (uploads.has(platform)) return;
     var file = input.files && input.files[0];
     if (!file) return;
     var status = document.querySelector('[data-bwc-upload-status="' + platform + '"]');
     var say = function (text, cls) {
       if (!status) return;
       status.textContent = text;
-      status.className = 'mt-1 text-xs ' + (cls || 'text-slate-500');
+      status.className = 'mt-1 break-all text-xs ' + (cls || 'text-slate-500');
     };
 
     // 本地先拦一道 —— 让人白传 109MB 再告诉他超限是很不体面的。
     if (file.size > MAX) {
-      say(fmt(T.tooBig, { size: mb(file.size), max: mb(MAX) }), 'mt-1 text-xs text-red-600');
+      say(fmt(T.tooBig, { size: mb(file.size), max: mb(MAX) }), 'text-red-600');
       input.value = '';
       return;
     }
@@ -384,20 +406,25 @@
       var pct = Math.round((e.loaded / e.total) * 100);
       say(fmt(T.uploading, { name: file.name, pct: pct, loaded: mb(e.loaded), total: mb(e.total) }));
     };
-    xhr.onerror = function () {
-      say(T.networkError, 'mt-1 text-xs text-red-600');
+    function finish() {
+      uploads.delete(platform);
       input.value = '';
+      input.disabled = false;
+      updateRefreshButtons();
+    }
+    xhr.onloadend = finish;
+    xhr.onerror = xhr.onabort = xhr.ontimeout = function () {
+      say(T.networkError, 'text-red-600');
     };
     xhr.onload = function () {
       var body = null;
       try { body = JSON.parse(xhr.responseText); } catch (e) {}
       if (xhr.status >= 200 && xhr.status < 300 && body && body.ok) {
         var parts = [fmt(T.saved, { file: body.file, size: mb(body.sizeBytes) })];
-        if (body.unverified) parts.push(T.savedUnverified);
-        else if (!body.referenced) parts.push(T.savedUnreferenced);
-        parts.push(T.savedTail);
-        say(parts.join(' '), 'mt-1 text-xs text-emerald-700');
-        setTimeout(function () { window.location.reload(); }, 1200);
+        if (!body.referenced) parts.push(T.savedUnreferenced);
+        else if (body.unverified) parts.push(T.savedUnverified);
+        say(parts.join(' '), parts.length > 1 ? 'text-amber-800' : 'text-emerald-700');
+        document.querySelector('[data-bwc-upload-refresh="' + platform + '"]').hidden = false;
         return;
       }
       var msg = (body && body.error) || ('HTTP ' + xhr.status);
@@ -415,11 +442,18 @@
           msg = fmt(T.interceptedHtml, { status: xhr.status });
         }
       }
-      say(fmt(T.failed, { msg: msg }), 'mt-1 text-xs text-red-600');
-      input.value = '';
+      say(fmt(T.failed, { msg: msg }), 'text-red-600');
     };
+    uploads.add(platform);
+    input.disabled = true;
+    updateRefreshButtons();
     say(fmt(T.starting, { name: file.name }));
-    xhr.send(form);
+    try {
+      xhr.send(form);
+    } catch {
+      say(T.networkError, 'text-red-600');
+      finish();
+    }
   });
 })();
 </script>

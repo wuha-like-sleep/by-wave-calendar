@@ -23,6 +23,7 @@
 // without a code change.
 
 import { clientReleaseStore } from "./client_release_store.js";
+import { checkLocalInstaller, type InstallerIntegrity } from "./local_installer.js";
 import path from "node:path";
 import { normalizeGraceDays, normalizeRolloutPercent } from "./rollout.js";
 
@@ -95,24 +96,20 @@ export function parseAndroidManifest(raw: unknown, fallbackReleasedAt: string): 
 export const releaseStore = clientReleaseStore("android", parseAndroidManifest);
 export const getLatestRelease = releaseStore.getLatestRelease;
 
-/** 这台服务器上有没有这个 APK —— 真的 stat 一次,0 字节不算。
- *  理由同 desktop_release.ts 的 hasLocalBinary。 */
-export async function hasLocalApk(filename: string | undefined | null): Promise<boolean> {
+export async function hasLocalApk(filename: string | undefined | null, expected?: InstallerIntegrity): Promise<boolean> {
   if (!filename || !isServableApkName(filename)) return false;
   const abs = apkPathFor(filename);
-  if (!abs) return false;
-  const { stat } = await import("node:fs/promises");
-  return stat(abs).then((st) => st.isFile() && st.size > 0).catch(() => false);
+  return abs !== null && await checkLocalInstaller(abs, expected) === "ok";
 }
 
 /** APK 该给什么下载地址 —— 全站唯一口径。来龙去脉见 desktop_release.ts
  *  的 resolveAssetUrls。返回 [主地址, 备选地址]。 */
 export async function resolveApkUrls(
   origin: string,
-  rel: { downloadUrl?: string; filename?: string } | null | undefined,
+  rel: Partial<Pick<AndroidRelease, "downloadUrl" | "filename" | "sizeBytes" | "sha256">> | null | undefined,
 ): Promise<[string, string]> {
   if (!rel) return ["", ""];
-  const local = await hasLocalApk(rel.filename)
+  const local = await hasLocalApk(rel.filename, rel)
     ? `${origin}/downloads/android/${encodeURIComponent(rel.filename!)}`
     : "";
   if (local) return [local, rel.downloadUrl || ""];
