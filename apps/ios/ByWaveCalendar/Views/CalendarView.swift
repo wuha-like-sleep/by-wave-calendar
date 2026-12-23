@@ -102,6 +102,8 @@ struct CalendarView: View {
             calendarWithSheets(layout)
         } calendarTools: {
             sidebarSections
+        } calendarActions: {
+            sidebarActions
         }
         .environment(\.timeZone, deviceTimeZone)
         .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)) { _ in
@@ -118,8 +120,8 @@ struct CalendarView: View {
                 undoDeleteBar
                 createdBar
             }
-            .animation(.snappy, value: state.pendingUndoDelete)
-            .animation(.snappy, value: state.pendingQuickCreated)
+            .animation(reduceMotion ? nil : .snappy, value: state.pendingUndoDelete)
+            .animation(reduceMotion ? nil : .snappy, value: state.pendingQuickCreated)
         }
         .sheet(item: $createdDetailEvent) { ev in
             NavigationStack {
@@ -305,30 +307,22 @@ struct CalendarView: View {
                     }
                 }
             }
-            .animation(.snappy, value: state.accountNotice)
-            .animation(.snappy, value: state.pendingAnnouncement)
+            .animation(reduceMotion ? nil : .snappy, value: state.accountNotice)
+            .animation(reduceMotion ? nil : .snappy, value: state.pendingAnnouncement)
             .sheet(isPresented: $showingAnchorPicker) { anchorPickerSheet }
             .alert("上次同步失败", isPresented: $showingCalendarError) {
                 Button("关闭", role: .cancel) {}
             } message: {
                 Text(errorMessage ?? "")
             }
-            .navigationTitle(navTitle.loc)
+            .navigationTitle(layout.showsCalendarTools ? anchorLabel : "日历".loc)
             .navigationBarTitleDisplayMode(.inline)
             // 展开态所有按钮都进侧边栏（见 sidebar），详情页顶部
             // 不留工具栏 —— 用户原话：按钮在侧面，不是在上方。
             // 折叠 / 普通 iPhone 没有侧边栏，工具栏照旧全套。
             .toolbar {
                 if !layout.showsCalendarTools {
-                    #if canImport(SwiftUI, _version: 8.1)
-                    if #available(iOS 27.1, *) {
-                        calendarToolbar.axisBehavior(.verticalPreferred)
-                    } else {
-                        calendarToolbar
-                    }
-                    #else
                     calendarToolbar
-                    #endif
                 }
             }
             .refreshable { await load(force: true) }
@@ -385,69 +379,104 @@ struct CalendarView: View {
             .onDisappear { navDebounceTask?.cancel() }
     }
 
-    // 紧凑态顶栏只放标签栏里没有的东西：设置和邀请已经是底部
-    // 标签页（邀请的未处理数徽章也在标签上），顶栏再放一遍
-    // 齿轮和信封就是上下重复。展开态本节整体不渲染，入口在
-    // 侧边栏，两边口径一致：同一个功能只有一个一级入口。
+    // Let the system choose the toolbar axis and handle overflow on each display.
     @ToolbarContentBuilder
     private var calendarToolbar: some ToolbarContent {
         ToolbarItem(placement: .topBarLeading) {
-            Button {
-                anchor = viewingCalendar.startOfDay(for: Date())
-            } label: {
-                Text("今天").font(.callout.weight(.medium))
-            }
-            .disabled(viewingCalendar.isDateInToday(anchor) && mode == .day)
+            Button("今天") { selectToday() }
+                .disabled(viewingCalendar.isDateInToday(anchor) && mode == .day)
         }
-        // Profile-switcher button — Google-style avatar circle
-        // top-right. Tinted with brand accent, first letter of
-        // email inside. Tap → opens ProfileSwitcherView sheet.
-        // A small dot badge in the lower-right indicates "more
-        // than one account stashed" so the affordance is
-        // discoverable for users who don't know about multi-acct.
-        ToolbarItem(placement: .topBarTrailing) {
-            Button {
-                showingProfileSwitcher = true
-            } label: {
-                profileAvatarBadge
+        #if canImport(SwiftUI, _version: 8.0)
+        if #available(iOS 27, *) {
+            // A custom avatar alone has no title when moved into the
+            // system overflow menu. Give account switching a stable row.
+            searchAction
+            createAction.visibilityPriority(.high)
+            ToolbarOverflowMenu {
+                switchAccountAction
+                calendarMenuItems
             }
-            .accessibilityLabel(Text("切换账号"))
+        } else {
+            legacyToolbarActions
         }
-        // 搜索是独立顶栏按钮（和 Android 顶栏、桌面工具栏一致的一级入口），
-        // 不再埋在筛选菜单里 —— 之前用户得先点开筛选图标才找得到搜索。
+        #else
+        legacyToolbarActions
+        #endif
+    }
+
+    @ToolbarContentBuilder
+    private var searchAction: some ToolbarContent {
         ToolbarItem(placement: .topBarTrailing) {
-            Button {
-                showingSearch = true
-            } label: {
-                Image(systemName: "magnifyingglass")
-            }
-            .accessibilityLabel(Text("搜索"))
+            Button("搜索", systemImage: "magnifyingglass") { showingSearch = true }
         }
+    }
+
+    private var createAction: some ToolbarContent {
         ToolbarItem(placement: .topBarTrailing) {
-            Menu {
-                Button {
-                    showingFilter = true
-                } label: {
-                    Label(state.hiddenCalendarIds.isEmpty ? "筛选日历".loc : "筛选日历 (%lld)".locFormat(visibleCalCount),
-                          systemImage: "line.3.horizontal.decrease.circle")
-                }
-                Button {
-                    Task { await load(force: true) }
-                } label: { Label("刷新", systemImage: "arrow.clockwise") }
-                    .disabled(isLoading)
-                Button {
-                    showingImportPicker = true
-                } label: { Label("导入 .ics 文件", systemImage: "square.and.arrow.down") }
-            } label: {
-                Image(systemName: "line.3.horizontal.decrease.circle")
-            }
-            .accessibilityLabel(Text("筛选日历"))
-        }
-        ToolbarItem(placement: .topBarTrailing) {
-            Button { showingCreate = true } label: { Image(systemName: "plus") }
+            Button("新建事件", systemImage: "plus") { showingCreate = true }
                 .disabled(calendars.isEmpty)
-                .accessibilityLabel(Text("新建事件"))
         }
+    }
+
+    @ToolbarContentBuilder
+    private var legacyToolbarActions: some ToolbarContent {
+        ToolbarItem(placement: .topBarTrailing) {
+            Button { showingProfileSwitcher = true } label: { profileAvatarBadge }
+                .accessibilityLabel(Text("切换账号"))
+        }
+        searchAction
+        ToolbarItem(placement: .topBarTrailing) {
+            Menu("更多操作", systemImage: "ellipsis") { calendarMenuItems }
+        }
+        createAction
+    }
+
+    private var switchAccountAction: some View {
+        Button("切换账号", systemImage: "person.crop.circle") { showingProfileSwitcher = true }
+    }
+
+    @ViewBuilder
+    private var sidebarActions: some View {
+        Button { showingSearch = true } label: {
+            Label("搜索", systemImage: "magnifyingglass")
+                .frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .accessibilityShowsLargeContentViewer()
+        Menu {
+            switchAccountAction
+            calendarMenuItems
+            if let synced = lastSyncedAt {
+                Section { Text(syncedLabel(for: synced)) }
+            }
+        } label: {
+            Label("更多操作", systemImage: "ellipsis")
+                .frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .accessibilityShowsLargeContentViewer()
+        Button { showingCreate = true } label: {
+            Label("新建事件", systemImage: "plus")
+                .fontWeight(.semibold)
+                .frame(width: 44, height: 44)
+                .background(.tint.opacity(0.18), in: Circle())
+                .contentShape(Rectangle())
+        }
+        .disabled(calendars.isEmpty)
+        .accessibilityShowsLargeContentViewer()
+    }
+
+    @ViewBuilder
+    private var calendarMenuItems: some View {
+        Button { showingFilter = true } label: {
+            Label(state.hiddenCalendarIds.isEmpty ? "筛选日历".loc : "筛选日历 (%lld)".locFormat(visibleCalCount),
+                  systemImage: "line.3.horizontal.decrease.circle")
+        }
+        Button("刷新", systemImage: "arrow.clockwise") { Task { await load(force: true) } }
+            .disabled(isLoading)
+        Button("导入 .ics 文件", systemImage: "square.and.arrow.down") { showingImportPicker = true }
+    }
+
+    private func selectToday() {
+        anchor = viewingCalendar.startOfDay(for: Date())
     }
 
     private var visibleCalCount: Int {
@@ -464,9 +493,16 @@ struct CalendarView: View {
                 Circle()
                     .fill(state.themeAccent)
                     .frame(width: 28, height: 28)
-                Text(profileInitial)
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(.white)
+                Group {
+                    if let initial = profileInitial {
+                        Text(initial)
+                    } else {
+                        Image(systemName: "person.fill")
+                    }
+                }
+                .font(.caption.bold())
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                .foregroundStyle(Theme.eventTextColor(forHex: state.themeAccentHex))
             }
             if state.profiles.count > 1 {
                 // Tiny dot badge — signals "you have multiple accounts
@@ -483,14 +519,14 @@ struct CalendarView: View {
         }
     }
 
-    private var profileInitial: String {
+    private var profileInitial: String? {
         if let email = state.currentUserEmail, let c = email.first {
             return String(c).uppercased()
         }
         if let host = state.serverURL?.host, let c = host.first {
             return String(c).uppercased()
         }
-        return "?"
+        return nil
     }
 
     /// ‹ 日期 › 这一行。紧凑态排在分段控件下面（navBar 里）；
@@ -521,7 +557,7 @@ struct CalendarView: View {
     }
 
     private var anchorButton: some View {
-        Button { anchor = viewingCalendar.startOfDay(for: Date()) } label: {
+        Button { showingAnchorPicker = true } label: {
             Text(mode == .day && dynamicTypeSize.isAccessibilitySize
                  ? anchor.formatted(.dateTime.month().day()) : anchorLabel)
                 .font(.callout.weight(.medium))
@@ -532,7 +568,7 @@ struct CalendarView: View {
                 .frame(minHeight: 44)
         }
         .accessibilityLabel(Text(anchorLabel))
-        .accessibilityHint(Text("今天"))
+        .accessibilityHint(Text("calendar.selectDate"))
     }
 
     private func dateStep(_ direction: Int) -> some View {
@@ -595,10 +631,10 @@ struct CalendarView: View {
                         VStack(spacing: 1) {
                             Text(weekdaySymbol(for: day, calendar: cal))
                                 .font(.caption2)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Theme.calendarAnnotation)
                             Text("\(cal.component(.day, from: day))")
                                 .font(.callout.weight(selected || today ? .semibold : .regular))
-                                .foregroundStyle(selected ? Color.white : (today ? Color.red : Color.primary))
+                                .foregroundStyle(selected ? Theme.eventTextColor(forHex: state.themeAccentHex) : (today ? Color.red : Color.primary))
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.4)
                                 .frame(minWidth: 0, maxWidth: .infinity)
@@ -608,22 +644,25 @@ struct CalendarView: View {
                                 }
                             if showsLunarCalendar && !dynamicTypeSize.isAccessibilitySize {
                                 Text(LunarDate.dayName(for: day))
-                                    .font(.system(size: 9))
-                                    .foregroundStyle(today && !selected ? Color.red : Color.secondary)
+                                    .font(.caption2)
+                                    .lineLimit(1)
+                                    .foregroundStyle(today && !selected ? Color.red : Theme.calendarAnnotation)
                             }
                         }
                         .frame(maxWidth: .infinity)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(Text(day.formatted(date: .complete, time: .omitted)))
+                    .accessibilityLabel(Text(day.formatted(Date.FormatStyle(
+                        date: .complete, time: .omitted, locale: .current, calendar: cal, timeZone: cal.timeZone
+                    ))))
                     .accessibilityAddTraits(selected ? .isSelected : [])
                 }
             }
             if showsLunarCalendar {
                 Text(LunarDate.fullDate(for: anchor))
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.calendarAnnotation)
             }
         }
         .padding(.horizontal, 10)
@@ -645,17 +684,23 @@ struct CalendarView: View {
     @ViewBuilder
     private var sidebarSections: some View {
         Section {
-            Picker("视图", selection: $mode) {
-                ForEach(ViewMode.allCases) { Text($0.rawValue.loc).tag($0) }
-            }
-            .pickerStyle(.segmented)
+            modePicker
+                .listRowInsets(EdgeInsets(top: 6, leading: 8, bottom: 6, trailing: 8))
             dateNavRow
+                .listRowInsets(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8))
         }
         Section {
-            MiniMonthView(anchor: anchor) { day in
-                anchor = viewingCalendar.startOfDay(for: day)
+            ViewThatFits(in: .horizontal) {
+                if !dynamicTypeSize.isAccessibilitySize {
+                    MiniMonthView(anchor: anchor) { day in
+                        anchor = viewingCalendar.startOfDay(for: day)
+                    }
+                    .frame(minWidth: 7 * max(28, miniDaySize))
+                }
+                Button("今天", systemImage: "calendar") { selectToday() }
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             }
-            .listRowInsets(EdgeInsets(top: 10, leading: 14, bottom: 10, trailing: 14))
+            .listRowInsets(EdgeInsets(top: 4, leading: 8, bottom: 8, trailing: 8))
         }
         Section {
             ForEach(calendars) { cal in
@@ -674,35 +719,21 @@ struct CalendarView: View {
         } header: {
             Text("显示的日历")
         }
-        Section {
-            Button {
-                showingCreate = true
-            } label: {
-                Label("新建事件", systemImage: "plus")
-            }
-            .disabled(calendars.isEmpty)
-            Button {
-                showingSearch = true
-            } label: {
-                Label("搜索", systemImage: "magnifyingglass")
-            }
-            Button {
-                showingProfileSwitcher = true
-            } label: {
-                Label("切换账号", systemImage: "person.crop.circle")
-            }
-            // 顶栏菜单里剩下的两件也搬进侧边栏：展开态顶部
-            // 一个按钮都不留，功能不能跟着工具栏一起消失。
-            Button {
-                Task { await load(force: true) }
-            } label: {
-                Label("刷新", systemImage: "arrow.clockwise")
-            }
-            .disabled(isLoading)
-            Button {
-                showingImportPicker = true
-            } label: {
-                Label("导入 .ics 文件", systemImage: "square.and.arrow.down")
+    }
+
+    @ScaledMetric(relativeTo: .callout) private var miniDaySize: CGFloat = 28
+
+    @ViewBuilder
+    private var modePicker: some View {
+        let picker = Picker("视图", selection: $mode) {
+            ForEach(ViewMode.allCases) { Text($0.rawValue.loc).tag($0) }
+        }
+        if dynamicTypeSize.isAccessibilitySize {
+            picker.pickerStyle(.menu)
+        } else {
+            ViewThatFits(in: .horizontal) {
+                picker.pickerStyle(.segmented).frame(minWidth: 4 * 44)
+                picker.pickerStyle(.menu)
             }
         }
     }
@@ -726,7 +757,7 @@ struct CalendarView: View {
     // MARK: - Header (mode picker + nav arrows + anchor date)
     @ViewBuilder
     private func navBar(_ layout: CalendarNavigationLayout, height: CGFloat) -> some View {
-        if !layout.showsCalendarTools && height < (dynamicTypeSize.isAccessibilitySize ? 420 : 320) {
+        if !layout.showsCalendarTools && height < (dynamicTypeSize.isAccessibilitySize ? 520 : 440) {
             shortHeightNavigation
         } else {
             fullHeightNavigation(layout)
@@ -737,11 +768,8 @@ struct CalendarView: View {
         VStack(spacing: 6) {
             // 展开态这两组控件在侧边栏里，内容区顶部只留同步/错误状态行。
             if !layout.showsCalendarTools {
-                Picker("视图", selection: $mode) {
-                    ForEach(ViewMode.allCases) { Text($0.rawValue.loc).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .padding(.horizontal, 14)
+                modePicker
+                    .padding(.horizontal, 14)
             }
 
             if !layout.showsCalendarTools {
@@ -773,12 +801,14 @@ struct CalendarView: View {
                 .padding(.horizontal, 14)
                 .multilineTextAlignment(.center)
             }
-            if let synced = lastSyncedAt {
+            if !layout.showsCalendarTools, let synced = lastSyncedAt {
                 Text(syncedLabel(for: synced))
-                    .font(.caption2).foregroundStyle(.tertiary)
+                    .font(.caption)
+                    .foregroundStyle(Theme.calendarAnnotation)
+                    .padding(.bottom, 4)
             }
         }
-        .padding(.top, 6)
+        .padding(.top, layout.showsCalendarTools ? 0 : 6)
         .background(Color(.systemBackground))
     }
 
@@ -954,13 +984,6 @@ struct CalendarView: View {
                     mode = .month
                 },
             )
-        }
-    }
-
-    private var navTitle: String {
-        switch mode {
-        case .day, .week: return "日历"
-        case .month, .year: return "日历"
         }
     }
 
@@ -1678,8 +1701,7 @@ extension Color {
 /// （视图模式不变，四个视图都以锚点为准）。不复用 MonthView——
 /// 那是整屏视图（事件行 + 点选弹层），塞不进侧边栏；这里只做
 /// 日期格本身，日期数学与 MonthView 同一套：公历、周一开头、
-/// 星期符号跟随应用语言。今天与锚点的标记法也与周视图的
-/// DayHeader 一致（今天 = 品牌色实心圆，锚点 = 淡填充圆）。
+/// 星期符号跟随应用语言。选中日期有底色，今天用描边标记。
 private struct MiniMonthView: View {
     let anchor: Date
     let onSelect: (Date) -> Void
@@ -1725,10 +1747,10 @@ private struct MiniMonthView: View {
                 Button {
                     onSelect(Date())
                 } label: {
-                    Text("今天").font(.caption.weight(.medium))
+                    Text("今天").font(.callout.weight(.medium))
+                        .frame(minWidth: 44, minHeight: 44)
                 }
                 .buttonStyle(.plain)
-                .foregroundStyle(Color.accentColor)
             }
             HStack(spacing: 0) {
                 ForEach(Array(Self.weekdaySymbols.enumerated()), id: \.offset) { _, symbol in
@@ -1757,24 +1779,23 @@ private struct MiniMonthView: View {
             onSelect(day)
         } label: {
             Text("\(calendar.component(.day, from: day))")
-                .font(.caption.weight(isToday || isAnchor ? .bold : .regular))
-                .frame(width: 26, height: 26)
-                .background(cellBackground(isToday: isToday, isAnchor: isAnchor), in: Circle())
-                .foregroundStyle(cellForeground(isToday: isToday, inMonth: inMonth))
+                .font(.callout.weight(isToday || isAnchor ? .bold : .regular))
+                .monospacedDigit()
+                .foregroundStyle(inMonth || isAnchor ? Color.primary : Color.secondary)
                 .frame(maxWidth: .infinity)
+                .frame(minHeight: 28)
+                .background(.tint.opacity(isAnchor ? 0.20 : 0), in: Circle())
+                .overlay {
+                    if isToday { Circle().strokeBorder(.primary, lineWidth: 1) }
+                }
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-    }
-
-    private func cellBackground(isToday: Bool, isAnchor: Bool) -> Color {
-        if isToday { return .accentColor }
-        if isAnchor { return Color.secondary.opacity(0.22) }
-        return .clear
-    }
-
-    private func cellForeground(isToday: Bool, inMonth: Bool) -> Color {
-        if isToday { return .white }
-        return inMonth ? .primary : Color(.tertiaryLabel)
+        .accessibilityLabel(Text(day.formatted(Date.FormatStyle(
+            date: .complete, time: .omitted, locale: .current, calendar: calendar, timeZone: displayZone
+        ))))
+        .accessibilityValue(isToday ? Text("今天") : Text(""))
+        .accessibilityAddTraits(isAnchor ? .isSelected : [])
     }
 
     /// `veryShortWeekdaySymbols` is Sunday-first; rotate so Monday

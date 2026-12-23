@@ -52,6 +52,11 @@ enum Theme {
         static let eventBlock: CGFloat = 4
     }
 
+    // Small labels on the calendar canvas need more contrast than tertiaryLabel.
+    static let calendarAnnotation = Color.primary.opacity(0.68)
+    static let sidebarAccentDark = Color(red: 165/255, green: 180/255, blue: 252/255)
+    static let invitationBadge = Color(red: 0.74, green: 0.1, blue: 0.16)
+
     // MARK: - Event block text
 
     /// Text colour to sit on a calendar-colour event block. The same

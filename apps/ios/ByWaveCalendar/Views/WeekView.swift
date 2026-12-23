@@ -8,7 +8,7 @@
 // Layout:
 //   - All-day row at the top (1 line per all-day event, full-width per day)
 //   - Header row: weekday labels (Mon-Sun) + date number, today highlighted
-//   - Time gutter on left edge (40pt): 0:00, 1:00, ..., 23:00 labels
+//   - Time gutter on left edge (44pt): 0:00, 1:00, ..., 23:00 labels
 //   - Body: 7 day-columns × 24 hour-rows
 //   - Horizontal red line at "now" if today is in the visible week
 //
@@ -65,8 +65,10 @@ struct WeekView: View {
     @State private var pendingMove: PendingMove?
     @State private var moveErrorMessage: String?
 
-    // Layout constants. Tuned to feel like iOS Calendar.
-    private let hourHeight: CGFloat = 56
+    // Keep the seven day columns aligned with the calendar's sidebar budget.
+    // Taller text gets taller time slots instead of stealing a day column.
+    @ScaledMetric(relativeTo: .caption) private var eventLineHeight: CGFloat = 16
+    private var hourHeight: CGFloat { max(56, ceil(eventLineHeight + 8) * 2) }
     private let timeGutterWidth: CGFloat = 44
     private let allDayMaxRows = 3
 
@@ -81,7 +83,6 @@ struct WeekView: View {
 
     // Split events: all-day stays at the top, timed go in the grid.
     private var timedEvents: [EventDTO] { events.filter { !$0.allDay } }
-    private var allDayEvents: [EventDTO] { events.filter { $0.allDay } }
 
     var body: some View {
         // 宽度只在一个地方量：根上的 GeometryReader。日期条、全天行、
@@ -98,6 +99,7 @@ struct WeekView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .onChange(of: displayTimeZone) { _, _ in cancelDragForLayoutChange() }
+        .onChange(of: dynamicTypeSize) { _, _ in cancelDragForLayoutChange() }
         .onChange(of: weekStart) { _, _ in cancelDragForLayoutChange() }
         .onChange(of: dayCount) { _, _ in cancelDragForLayoutChange() }
         .onChange(of: eventGestureActive) { _, active in
@@ -126,7 +128,8 @@ struct WeekView: View {
             NavigationStack {
                 DayView(anchor: day, events: eventsForDay(day), calendars: calendars,
                         onEventChanged: onEventChanged)
-                    .navigationTitle(day.formatted(date: .abbreviated, time: .omitted))
+                    .navigationTitle(DateFormatters.localFormatter("yMMMd", template: true,
+                                                                   zone: displayTimeZone).string(from: day))
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
                         ToolbarItem(placement: .topBarTrailing) {
@@ -181,6 +184,8 @@ struct WeekView: View {
     // (header columns, all-day columns, grid) derives from it.
     private func weekContent(totalWidth: CGFloat, availableHeight: CGFloat) -> some View {
         let columnWidth = gridColumnWidth(totalWidth)
+        let visibleAllDay = bucketAllDayByDay()
+        let shortViewport = availableHeight < 320
         return VStack(spacing: 0) {
             // fixedSize 是硬要求不是装饰：headerRow 里的 Color.clear
             // 时间槽垫片在纵向是完全弹性的，VStack 会把剩余高度
@@ -189,12 +194,12 @@ struct WeekView: View {
             // 下半屏（展开态日视图截图里那片大黑空）。两个行都
             // 钉死理想高度，剩余高度全部归 ScrollView。
             if showsDayHeader {
-                headerRow(columnWidth: columnWidth)
+                headerRow(columnWidth: columnWidth, compact: shortViewport)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if !allDayEvents.isEmpty {
-                allDayRow(columnWidth: columnWidth,
-                          rowLimit: availableHeight < 320 || dynamicTypeSize.isAccessibilitySize ? 1 : allDayMaxRows)
+            if !visibleAllDay.isEmpty {
+                allDayRow(visibleAllDay, columnWidth: columnWidth,
+                          rowLimit: shortViewport || dynamicTypeSize.isAccessibilitySize ? 1 : allDayMaxRows)
                     .fixedSize(horizontal: false, vertical: true)
             }
             ScrollViewReader { proxy in
@@ -203,6 +208,8 @@ struct WeekView: View {
                         gridBackground
                         eventLayer
                         nowLine
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
                     }
                     // Explicit width, not just height: the stack must
                     // span the same totalWidth the header used, so the
@@ -237,24 +244,26 @@ struct WeekView: View {
     // natural height: minHeight 52 is a floor, not a claim (the labels
     // are Dynamic Type fonts and a hard 52pt clipped them at the
     // largest sizes).
-    private func headerRow(columnWidth: CGFloat) -> some View {
+    private func headerRow(columnWidth: CGFloat, compact: Bool) -> some View {
         HStack(spacing: 0) {
             // Time gutter spacer
             Color.clear.frame(width: timeGutterWidth)
             ForEach(dayStarts, id: \.self) { day in
                 Button { dayListDate = CalendarDaySelection(day, calendar: displayCalendar) } label: {
-                    DayHeader(day: day, calendar: displayCalendar)
+                    DayHeader(day: day, calendar: displayCalendar, columnWidth: columnWidth,
+                              compact: compact && dynamicTypeSize.isAccessibilitySize)
                         .frame(width: columnWidth)
                         .frame(minHeight: 44)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(day.formatted(date: .complete, time: .omitted))
+                .accessibilityLabel(DateFormatters.localFormatter("yMMMMEEEEd", template: true,
+                                                                 zone: displayTimeZone).string(from: day))
                 .accessibilityHint("打开这一天".loc)
             }
         }
-        .frame(minHeight: 52)
-        .padding(.vertical, 4)
+        .frame(minHeight: compact ? 44 : 52)
+        .padding(.vertical, compact ? 1 : 4)
         .background(Color(.systemBackground))
         .overlay(Divider(), alignment: .bottom)
     }
@@ -262,36 +271,43 @@ struct WeekView: View {
     // MARK: - All-day row
     // Cap the row count, not the font's height. Short viewports and accessibility
     // text sizes show one row plus access to the full day's existing list.
-    private func allDayRow(columnWidth: CGFloat, rowLimit: Int) -> some View {
-        let perDay = bucketAllDayByDay()
+    private func allDayRow(_ perDay: [Date: [EventDTO]], columnWidth: CGFloat, rowLimit: Int) -> some View {
         let maxRows = min(rowLimit, perDay.values.map { $0.count }.max() ?? 0)
         return HStack(spacing: 0) {
-            Text("全天")
-                .font(.caption2)
-                .foregroundStyle(.tertiary)
-                .frame(width: timeGutterWidth)
+            ViewThatFits(in: .horizontal) {
+                Text("全天").fixedSize()
+                Image(systemName: "sun.max")
+            }
+            .font(.caption2)
+            .foregroundStyle(Theme.calendarAnnotation)
+            .frame(width: timeGutterWidth)
+            .accessibilityLabel(Text("全天"))
             // Same fixed columnWidth as the header and the grid — the
             // pills used to distribute by maxWidth inside their own
             // HStack (with an extra 1pt inter-column spacing), a third
             // independent width model that could drift from the grid.
             ForEach(dayStarts, id: \.self) { day in
                 let rows = perDay[day] ?? []
+                let dayLabel = DateFormatters.localFormatter("MMMd", template: true,
+                                                             zone: displayTimeZone).string(from: day)
                 // Reserve one row for a real control when there are more
                 // events. Natural text height also respects Dynamic Type.
                 let visibleCount = rows.count > maxRows ? max(0, maxRows - 1) : maxRows
                 VStack(spacing: 2) {
                     ForEach(rows.prefix(visibleCount), id: \.weekOccurrenceKey) { ev in
-                        allDayPill(ev: ev)
+                        allDayPill(ev: ev, dayLabel: dayLabel)
                     }
                     if rows.count > visibleCount {
                         Button { dayListDate = CalendarDaySelection(day, calendar: displayCalendar) } label: {
                             Text("+\(rows.count - visibleCount)")
                                 .font(.caption.weight(.medium))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.6)
                                 .frame(maxWidth: .infinity, minHeight: 44)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("还有 %lld 个…".locFormat(rows.count - visibleCount))
+                        .accessibilityLabel(dayLabel + " " + "还有 %lld 个…".locFormat(rows.count - visibleCount))
                         .accessibilityHint("打开这一天".loc)
                     }
                 }
@@ -305,10 +321,9 @@ struct WeekView: View {
         .overlay(Divider(), alignment: .bottom)
     }
 
-    private func allDayPill(ev: EventDTO) -> some View {
+    private func allDayPill(ev: EventDTO, dayLabel: String) -> some View {
         let color = Color(hex: calLookup[ev.calendarId]?.color) ?? .accentColor
-        // Same fill strength (0.9) and text rule as the other clients'
-        // all-day / month bars — see Theme.eventTextColor.
+        // The contrast calculation uses the calendar's opaque fill.
         let textColor = Theme.eventTextColor(forHex: calLookup[ev.calendarId]?.color)
         return Button { detailFor = ev } label: {
             Text(ev.summary)
@@ -317,24 +332,32 @@ struct WeekView: View {
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 6).padding(.vertical, 3)
-                .background(color.opacity(0.9), in: RoundedRectangle(cornerRadius: Theme.Radius.eventBlock))
+                .background(color, in: RoundedRectangle(cornerRadius: Theme.Radius.eventBlock))
+                .frame(minHeight: 28)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(ev.summary)
-        .accessibilityValue("全天".loc)
+        .accessibilityValue(dayLabel + " " + "全天".loc)
     }
 
     // MARK: - Grid background (hour lines + time labels)
     private var gridBackground: some View {
         VStack(spacing: 0) {
             ForEach(0..<24, id: \.self) { hour in
-                HStack(spacing: 0) {
-                    Text(String(format: "%02d:00", hour))
-                        .font(.system(size: 10))
-                        .foregroundStyle(.tertiary)
-                        .frame(width: timeGutterWidth - 4, alignment: .trailing)
-                        .padding(.trailing, 4)
-                        .offset(y: -6)  // sit above its line, not on it
+                HStack(alignment: .top, spacing: 0) {
+                    let time = String(format: "%02d:00", hour)
+                    ViewThatFits(in: .horizontal) {
+                        Text(time).fixedSize()
+                        Text(String(format: "%02d", hour)).lineLimit(1).minimumScaleFactor(0.65)
+                    }
+                    .font(.caption2.monospacedDigit())
+                    .fixedSize(horizontal: false, vertical: true)
+                    .foregroundStyle(Theme.calendarAnnotation)
+                    .frame(width: timeGutterWidth - 4, alignment: .trailing)
+                    .padding(.trailing, 4)
+                    .padding(.top, 2)
+                    .accessibilityLabel(time)
                     Rectangle()
                         .fill(Color.clear)
                         .frame(maxWidth: .infinity)
@@ -427,20 +450,18 @@ struct WeekView: View {
         let color = Color(hex: calLookup[p.event.calendarId]?.color) ?? .accentColor
         let isDragging = dragState?.segmentId == p.id
         let mode = dragState?.mode
-        // Already-ended events fade out + get a strikethrough on the
-        // title so a Saturday morning glance shows "today's left" vs
-        // "today's done" at a flash.
         let isPast = p.event.endsAt < Date()
         // Move mode: rect translates dx/dy. Resize mode: rect height
         // grows by dy (start stays put); we ignore dx in resize.
         let dragDx = (isDragging && mode == .move) ? dragState!.dx : 0
         let dragDy = (isDragging && mode == .move) ? dragState!.dy : 0
         let resizeDy = (isDragging && mode == .resize) ? dragState!.dy : 0
-        let bgOpacity: Double = isDragging ? 0.7 : (isPast ? 0.55 : 0.95)
-        // Text follows the fill's luminance (Theme.eventTextColor) —
-        // the drop shadow that used to prop up white text on pastel
-        // calendars is gone; black text on a pale fill needs no prop.
-        let textColor = Theme.eventTextColor(forHex: calLookup[p.event.calendarId]?.color)
+        let blockHeight = max(p.height + resizeDy, min(18, p.height))
+        let availableLines = max(1, Int((blockHeight - 4) / (eventLineHeight + 2)))
+        // Keep the calendar colour in the leading edge. Past events use a
+        // quieter fill while their title and location remain readable.
+        let roomy = p.width >= 152 && availableLines >= 2
+        let edge = min(p.width / 6, 3)
         // Cross-day continuation: square off the corners on any side
         // where the event runs on into the neighbouring day, so the
         // per-day segments read as one continuous bar across the grid
@@ -454,63 +475,75 @@ struct WeekView: View {
             topTrailingRadius: p.continuesToNextDay ? 0 : r,
             style: .continuous,
         )
-        return ZStack(alignment: .bottom) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(p.event.summary)
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(textColor)
-                    .strikethrough(isPast, color: textColor.opacity(0.85))
-                    .lineLimit(p.height > 36 ? 2 : 1)
-                if p.height > 44, let location = p.event.location, !location.isEmpty {
-                    Text(location)
-                        .font(.system(size: 10))
-                        .foregroundStyle(textColor.opacity(0.9))
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 0)
+        let showLocation = p.width >= 3.5 * eventLineHeight && availableLines >= 2
+        let body = eventText(p.event, roomy: roomy, lines: availableLines, showLocation: showLocation)
+            .frame(width: p.width, height: blockHeight, alignment: .topLeading)
+            .background(color.opacity(isPast ? 0.12 : 0.20))
+            .background(Color(.systemBackground))
+            .overlay(alignment: .leading) {
+                Rectangle().fill(color).frame(width: edge)
             }
-            .padding(.horizontal, 4).padding(.vertical, 3)
-            .frame(width: p.width, height: max(p.height + resizeDy, min(18, p.height)), alignment: .topLeading)
-            .background(color.opacity(bgOpacity), in: shape)
-            // The title/location are fixed-size fonts inside a
-            // duration-sized frame; without clipping, a two-line title
-            // on a short event painted over the block below it.
             .clipShape(shape)
             .contentShape(Rectangle())
             .gesture(dragGesture(for: p))
+        return ZStack(alignment: .bottom) {
+            body
             // Midnight splits a trip into visual segments. Only its actual
             // endpoint may resize the event.
             if !p.continuesToNextDay {
                 Rectangle()
                     .fill(Color.clear)
-                    .frame(height: min(12, p.height))
+                    // The handle must never take a neighboring event's taps.
+                    .frame(width: p.width, height: min(12, blockHeight))
                     .overlay(
                         RoundedRectangle(cornerRadius: 1.5)
-                            .fill(textColor.opacity(0.8))
+                            .fill(.primary.opacity(0.55))
                             .frame(width: min(16, p.width), height: 3)
-                            .opacity(p.height > 30 ? 0.6 : 0)
+                            .opacity(blockHeight > 30 ? 0.6 : 0)
                     )
                     .contentShape(Rectangle())
                     .gesture(resizeGesture(for: p))
             }
         }
-        .scaleEffect(isDragging && mode == .move ? 1.04 : 1.0)
+        .scaleEffect(!reduceMotion && isDragging && mode == .move ? 1.04 : 1.0)
         .shadow(color: isDragging ? .black.opacity(0.25) : .clear, radius: isDragging ? 8 : 0, y: isDragging ? 4 : 0)
         // Positional offset moved up to the eventLayer's ForEach where we
         // use `.position(x:y:)` on the whole eventRect. Only the in-drag
         // dx/dy translation stays here so the drag preview still slides
         // under the user's finger.
-        .offset(x: dragDx, y: dragDy)
+        .offset(x: dragDx, y: dragDy + (blockHeight - p.height) / 2)
         .zIndex(isDragging ? 100 : 0)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isDragging)
         // Tap = open detail; long-press + drag (on body) = move.
         .onTapGesture { detailFor = p.event }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(p.event.summary)
-        .accessibilityValue(p.event.startsAt.formatted(date: .abbreviated, time: .shortened)
-                            + " – " + p.event.endsAt.formatted(date: .abbreviated, time: .shortened))
+        .accessibilityLabel([p.event.summary, p.event.location].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", "))
+        .accessibilityValue(DateFormatters.timedRange(start: p.event.startsAt, end: p.event.endsAt,
+                                                     zone: displayTimeZone, includeDate: true, includeYear: true))
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { detailFor = p.event }
+    }
+
+    private func eventText(_ event: EventDTO, roomy: Bool, lines: Int, showLocation: Bool) -> some View {
+        let titleFont: Font = roomy ? .subheadline : .caption
+        let locationFont: Font = roomy ? .caption : .caption2
+        return VStack(alignment: .leading, spacing: 2) {
+            Text(event.summary)
+                .font(titleFont.weight(.semibold))
+                .foregroundStyle(.primary)
+                .lineLimit(min(2, lines))
+                .layoutPriority(1)
+            if showLocation, let location = event.location, !location.isEmpty {
+                Text(location)
+                    .font(locationFont)
+                    .foregroundStyle(Color.primary.opacity(0.8))
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.leading, roomy ? 10 : 5)
+        .padding(.trailing, roomy ? 6 : 2)
+        .padding(.vertical, roomy ? 5 : 3)
     }
 
     // Resize gesture — fires on the bottom-edge handle. Gated behind a
@@ -667,7 +700,7 @@ struct WeekView: View {
     }
 
     private func cancelDragForLayoutChange() {
-        guard dragState != nil else { return }
+        guard eventGestureActive || dragState != nil else { return }
         dragLayoutInvalidated = true
         dragState = nil
     }
@@ -831,14 +864,9 @@ struct WeekView: View {
                         x: x,
                         y: y,
                         width: max(1, slotWidth - 2),
-                        // 22pt floor, the same trade-off Android and
-                        // desktop document: at the raw duration height a
-                        // 15-minute block is 12pt, of which the vertical
-                        // padding eats 6 — its only line of text was
-                        // always clipped away. The floor lets a short
-                        // block lap a few points over the next hour line
-                        // rather than render text-less. y is untouched.
-                        height: min(max(h - 2, 22), max(0, 24 * hourHeight - y)),
+                        // Reserve one line for short appointments without
+                        // spilling past midnight.
+                        height: min(max(h - 2, ceil(eventLineHeight) + 6), max(0, 24 * hourHeight - y)),
                         continuesFromPreviousDay: ev.startsAt < dayStart,
                         continuesToNextDay: ev.endsAt > dayEnd,
                     ))
@@ -854,7 +882,7 @@ struct WeekView: View {
         // 会同时落进 21 日和 22 日两格，界面上并排画两遍。见 AllDayDates。
         let cal = displayCalendar
         var out: [Date: [EventDTO]] = [:]
-        for ev in allDayEvents {
+        for ev in events where ev.allDay {
             for day in dayStarts where AllDayDates.occupies(ev, localDay: day, calendar: cal) {
                 out[day, default: []].append(ev)
             }
@@ -916,23 +944,36 @@ private struct PendingMove {
 }
 
 private struct DayHeader: View {
+    @EnvironmentObject private var state: AppState
     let day: Date
     let calendar: Calendar
+    let columnWidth: CGFloat
+    let compact: Bool
+    @ScaledMetric(relativeTo: .callout) private var dayDiameter: CGFloat = 26
+
     var body: some View {
-        let cal = calendar
-        let isToday = cal.isDateInToday(day)
+        let isToday = calendar.isDateInToday(day)
+        let diameter = min(dayDiameter, max(0, columnWidth - 2))
         VStack(spacing: 2) {
-            Text(weekdayLabel(day))
+            if !compact {
+                ViewThatFits(in: .horizontal) {
+                    Text(weekday("EEE")).fixedSize()
+                    Text(weekday("EEEEE")).lineLimit(1).minimumScaleFactor(0.6)
+                }
                 .font(.caption2.weight(.medium))
-                .foregroundStyle(isToday ? Color.accentColor : Color.secondary)
-            Text("\(cal.component(.day, from: day))")
+                .foregroundStyle(Theme.calendarAnnotation)
+            }
+            Text("\(calendar.component(.day, from: day))")
                 .font(.callout.weight(isToday ? .bold : .regular))
-                .frame(minWidth: 24, minHeight: 24)
-                .background(isToday ? Color.accentColor : .clear, in: Circle())
-                .foregroundStyle(isToday ? .white : .primary)
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.45)
+                .frame(width: diameter, height: diameter)
+                .background(isToday ? state.themeAccent : .clear, in: Circle())
+                .foregroundStyle(isToday ? Theme.eventTextColor(forHex: state.themeAccentHex) : .primary)
         }
     }
-    private func weekdayLabel(_ d: Date) -> String {
-        DateFormatters.localFormatter("EEE", template: false, zone: calendar.timeZone).string(from: d)
+    private func weekday(_ pattern: String) -> String {
+        DateFormatters.localFormatter(pattern, template: false, zone: calendar.timeZone).string(from: day)
     }
 }

@@ -850,3 +850,6 @@
 "appUpdate.environment.unknownHelp" = "Aucune transaction d’app Apple vérifiée n’est disponible. Consultez l’App Store ou TestFlight selon l’origine de votre installation.";
 
 "announcement.sourceLink" = "Lien de l’annonce";
+"展开侧边栏" = "Développer la barre latérale";
+"收起侧边栏" = "Réduire la barre latérale";
+"更多操作" = "Autres actions";

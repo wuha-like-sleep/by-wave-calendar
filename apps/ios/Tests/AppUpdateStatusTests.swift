@@ -20,6 +20,16 @@ import XCTest
         XCTAssertEqual(model.storeURL.absoluteString, "https://apps.apple.com/cn/app/id6772655143")
     }
 
+    func testBuild33ShowsPublic182SeparatelyFromInstalled183() async {
+        let model = AppUpdateModel(installed: .init(version: "1.8.3", build: "33"), service: .init(
+            environment: { .sandbox }, storefront: { "AUS" }, lookup: { _ in self.release("1.8.2") }))
+        await model.check()
+        XCTAssertEqual(model.installed, .init(version: "1.8.3", build: "33"))
+        XCTAssertEqual(model.environment, .sandbox)
+        XCTAssertEqual(model.status.release?.version, "1.8.2")
+        XCTAssertEqual(model.comparison, .older)
+    }
+
     func testAppStore181MatchesPublic181WithoutComparingBuilds() async {
         let model = AppUpdateModel(installed: .init(version: "1.8.1", build: "31"), service: .init(
             environment: { .appStore }, storefront: { "USA" }, lookup: { _ in self.release("1.8.1") }))
