@@ -1,18 +1,10 @@
-<!--
-  Download page — one hairline-separated row per platform (iOS / Android /
-  Desktop / Web), in the same editorial layout as the landing page: platform
-  name in the left column, version + downloads in the right. Every URL comes
-  from template locals (src/web/index.ts), so cutting a release only touches
-  that one place. All copy is keyed under download.* in the i18n dicts.
--->
-
-<%# During a rolling update, older workers can still render the new template.
-    Keep the release links available until those workers restart. %>
+<%# Keep links available when a worker from before desktopDownloads
+    renders the new template during a rolling deployment. %>
 <%
   const installers = typeof desktopDownloads !== "undefined" ? desktopDownloads : [
     ["mac", "macOS · Apple Silicon", "Mac", t("download.desktop.mac")],
     ["macIntel", "macOS · Intel", "MacIntel", t("download.desktop.mac")],
-    ["win", "Windows", "Win", t("download.desktop.win")],
+    ["win", "Windows · x64", "Win", t("download.desktop.win")],
     ["linux", "Linux", "Linux", t("download.desktop.linux")],
   ].map(([platform, label, suffix, action]) => {
     const value = key => locals["desktop" + suffix + key] || "";
@@ -20,292 +12,303 @@
       url: value("Url"), alternate: value("AltUrl"), mirror: value("MirrorUrl"),
       size: value("Size"), sha256: value("Sha256") };
   }).filter(item => item.url);
+
+  // During a rolling update the active dictionary can predate this page.
+  const localized = (key, fallback, vars) => {
+    const text = t(key, vars);
+    return text === key ? fallback : text;
+  };
+  const installerAction = file => {
+    const chip = file.platform === "mac" ? "Apple Silicon" : file.platform === "macIntel" ? "Intel" : null;
+    return chip ? localized("download.macInstaller", file.action + " · " + chip, { chip }) : file.action;
+  };
+  const groups = [
+    { id: "ios", title: "iOS", description: t("download.ios.feature2"), files: [] },
+    { id: "android", title: "Android", version: androidVersion, description: t("download.android.feature2"),
+      notes: locals.androidNotes, github: locals.androidApkGitHub, gitee: locals.androidApkGitee,
+      files: androidApkUrl ? [{ platform: "android", label: t("download.android.feature1"),
+        url: androidApkUrl, alternate: androidApkAltUrl, mirror: locals.androidMirrorUrl,
+        action: localized("download.android.apk", "APK"), size: androidApkSize, sha256: locals.androidApkSha256 }] : [] },
+    { id: "desktop", title: t("download.desktop.title"), version: desktopVersion, description: t("download.desktop.feature2"),
+      notes: desktopNotes, github: locals.desktopGitHub, gitee: locals.desktopGitee, files: installers },
+  ];
   const hasMac = installers.some(item => item.platform === "mac" || item.platform === "macIntel");
 %>
-<!-- ============ Hero ============ -->
-<section class="pt-6 sm:pt-10 pb-12 border-b border-slate-200">
-  <h1 class="max-w-3xl text-4xl sm:text-5xl font-semibold tracking-tight leading-[1.15] text-slate-900">
-    <%= t("download.heroTitle") %>
-  </h1>
-  <p class="mt-5 max-w-2xl text-base sm:text-lg text-slate-600 leading-relaxed">
-    <%- t("download.heroSubtitle", { siteName: siteName }) %>
-  </p>
-</section>
+<style>
+  .downloads {
+    --label: rgb(var(--c-slate-900));
+    --label-2: rgb(var(--c-slate-600));
+    --bg-cell: rgb(var(--c-white));
+    --line: rgb(var(--c-slate-200));
+    --accent-text: rgb(var(--brand-800));
+    --accent-fill: rgb(var(--brand-700));
+    --on-accent: #fff;
+    color: var(--label);
+    overflow-wrap: anywhere;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.5;
+  }
+  [data-mode="dark"] .downloads {
+    --accent-text: rgb(var(--brand-200));
+    --accent-fill: rgb(var(--brand-300));
+    --on-accent: #0f172a;
+  }
+  .downloads h1 { font-weight: 700; font-size: clamp(2rem, 4vw, 2.75rem); letter-spacing: -.035em; line-height: 1.18; text-wrap: balance; }
+  .downloads h2 { font-weight: 650; font-size: 1.375rem; letter-spacing: -.02em; line-height: 1.28; }
+  .downloads p { color: var(--label-2); margin-top: .45rem; }
+  .downloads code { color: var(--label-2); font-size: .875rem; }
+  .downloads :is(a, summary, button) {
+    display: inline-flex; align-items: center; gap: .4rem; min-height: 44px; min-width: 44px;
+    max-width: 100%; font-size: .9375rem; font-weight: 600; cursor: pointer;
+    color: var(--accent-text); text-underline-offset: .2em;
+  }
+  .downloads :is(a, summary, button):focus-visible { outline: 3px solid var(--accent-text); outline-offset: 3px; border-radius: .5rem; }
+  .downloads :is(a, summary, button):hover { text-decoration: underline; }
+  .downloads svg { flex-shrink: 0; }
+  .downloads .dl-action {
+    justify-content: center; border-radius: .85rem; text-align: center; text-wrap: balance; border: 1px solid currentColor;
+    padding: .65rem 1.125rem; font-size: 1rem; line-height: 1.35;
+  }
+  .downloads .dl-action:hover { background: rgb(var(--c-slate-50)); text-decoration: none; }
+  .downloads .dl-action:active { box-shadow: inset 0 0 0 2px currentColor; }
+  .downloads .dl-preferred .dl-action {
+    color: var(--on-accent); background: var(--accent-fill); border-color: var(--accent-fill);
+  }
+  .downloads .dl-preferred .dl-action:hover { background: var(--accent-text); border-color: var(--accent-text); }
+  .dl-intro, .dl-foot, .dl-file { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+  .dl-intro { padding-block: 1rem 1.75rem; font-size: 1.0625rem; }
+  .dl-intro .dl-action { flex-shrink: 0; }
+  .dl-panel {
+    display: grid; grid-template-columns: minmax(12rem, 28%) minmax(0, 1fr);
+    gap: clamp(1rem, 3vw, 2.25rem); align-items: start;
+    padding: clamp(1rem, 3vw, 2rem); margin-bottom: 1rem; border-radius: 1.375rem;
+    background: var(--bg-cell); border: 1px solid var(--line);
+  }
+  .dl-panel header { display: grid; gap: .4rem; align-content: start; }
+  .dl-panel header h2, .dl-links, .dl-checksum { display: flex; align-items: center; flex-wrap: wrap; gap: .35rem .8rem; }
+  .dl-panel header svg { color: var(--accent-text); }
+  .dl-panel .dl-chip-guide { margin-top: .55rem; font-size: .875rem; }
+  .dl-panel header p, .dl-meta, .dl-foot, .dl-help { font-size: .9375rem; }
+  .dl-tag { font-size: .875rem; color: var(--accent-text); font-weight: 600; letter-spacing: 0; }
+  .dl-files, .dl-files > *, .dl-file > * { min-width: 0; }
+  .dl-file { padding-block: 1rem; }
+  .dl-file:first-child { padding-top: 0; }
+  .dl-file:last-child { padding-bottom: 0; }
+  .dl-file + .dl-file, .dl-help, .dl-foot + .dl-foot { border-top: 1px solid var(--line); }
+  .dl-file h3 { font-size: 1.0625rem; font-weight: 600; }
+  .dl-file .dl-action { flex: 0 0 auto; max-width: 50%; }
+  .dl-file .dl-links { font-size: .9375rem; color: var(--label-2); }
+  .dl-release { font-size: 1rem; font-weight: 500; letter-spacing: 0; color: var(--label-2); }
+  .dl-help { display: flex; flex-wrap: wrap; gap: 0 1.35rem; padding-top: .45rem; }
+  .dl-help > details { min-width: 0; max-width: 100%; }
+  .dl-help > details[open] { flex-basis: 100%; }
+  .dl-help :is(p, ol, ul) { margin: .125rem 0 1rem; color: var(--label-2); }
+  .dl-help ol { list-style: decimal; padding-left: 1.375rem; }
+  .dl-help .dl-notes { white-space: pre-line; }
+  .dl-help summary { list-style: none; }
+  .dl-help summary::-webkit-details-marker { display: none; }
+  .dl-help summary::before {
+    content: ""; width: .5rem; height: .5rem; flex: none; margin: 0 .3rem 0 .125rem;
+    border: solid currentColor; border-width: 2px 2px 0 0; transform: rotate(45deg);
+  }
+  .dl-help details[open] summary::before { transform: rotate(135deg); }
+  .dl-checksum { justify-content: space-between; margin-top: .25rem; }
+  .dl-help code { display: block; user-select: all; word-break: break-all; }
+  .dl-foot { padding: 1.5rem .25rem; flex-wrap: wrap; }
+  .dl-foot > div:first-child { max-width: 42rem; }
+  .dl-foot h2 { font-size: 1.125rem; }
+  @media (max-width: 52rem) {
+    .dl-panel { grid-template-columns: minmax(0, 1fr); }
+    .dl-panel header { gap: 0; }
+    .dl-intro { flex-wrap: wrap; padding-top: .25rem; gap: .25rem; }
+    .dl-intro .dl-action { padding-inline: 0; border: none; }
+  }
+  @media (max-width: 36rem) {
+    .dl-file { align-items: stretch; flex-direction: column; gap: .5rem; }
+    .dl-file .dl-action { max-width: 100%; padding-inline: .625rem; }
+    .dl-panel { padding: 1.15rem; }
+    .dl-help { display: block; }
+    .dl-foot { gap: .35rem; }
+  }
+  @media (prefers-contrast: more) {
+    .downloads { --line: var(--label); --label-2: var(--label); }
+    .downloads a { text-decoration: underline; }
+  }
+</style>
 
-<!-- ============ Platforms ============ -->
-<section>
-  <div class="divide-y divide-slate-200 border-b border-slate-200">
+<div class="downloads">
+  <header class="dl-intro">
+    <div>
+      <h1><%= t("download.heroTitle") %></h1>
+      <p><%- t("download.heroSubtitle", { siteName }) %></p>
+    </div>
+    <a href="/app" class="dl-action">
+      <%= t("download.web.open") %>
+      <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg>
+    </a>
+  </header>
 
-    <!-- ===== iOS ===== -->
-    <div class="grid gap-3 sm:grid-cols-[210px_1fr] sm:gap-8 py-6">
-      <div>
-        <h2 class="text-sm font-semibold text-slate-900">iOS</h2>
-        <p class="mt-1 text-sm text-slate-500">iPhone · iPad</p>
-      </div>
-      <div class="min-w-0">
-        <ul class="mt-3 text-sm text-slate-600 space-y-1.5">
-          <li class="flex items-center gap-2"><span class="text-slate-900">·</span> <%= t("download.ios.feature1") %></li>
-          <li class="flex items-center gap-2"><span class="text-slate-900">·</span> <%= t("download.ios.feature2") %></li>
-        </ul>
-        <div class="mt-5 space-y-2.5">
-          <% if (iosAppStoreUrl) { %>
-            <div>
-              <a href="<%= iosAppStoreUrl %>" target="_blank" rel="noopener"
-                 class="inline-flex items-center justify-center rounded-lg bg-brand-600 px-5 py-2.5 text-sm font-medium text-white hover:bg-brand-700 transition-colors">
-                <%= t("download.ios.appStore") %>
-                <% if (iosVersion) { %><span class="ml-2">v<%= iosVersion %></span><% } %>
-              </a>
-            </div>
-            <% if (iosTestFlightUrl) { %>
+  <div id="download-platforms">
+    <% for (const group of groups) { %>
+      <section class="dl-panel" aria-labelledby="download-<%= group.id %>">
+        <header>
+          <h2 id="download-<%= group.id %>">
+            <svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <% if (group.id === "desktop") { %>
+                <rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8m-4-4v4"/>
+              <% } else { %>
+                <rect x="5.5" y="1.5" width="13" height="21" rx="3"/><path d="M10 19.5h4"/>
+              <% } %>
+            </svg>
+            <%= group.title %>
+            <% if (group.version) { %><span class="dl-release">v<%= group.version %></span><% } %>
+          </h2>
+          <span class="dl-tag" hidden><%= localized("download.currentSystem", "") %></span>
+          <p><%= group.description %></p>
+        </header>
+        <div class="dl-files">
+          <% if (group.id === "ios") { %>
+            <div class="dl-file" data-system="ios">
               <div>
-                <a href="<%= iosTestFlightUrl %>" target="_blank" rel="noopener"
-                   class="inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-slate-900 underline decoration-slate-300 underline-offset-4 hover:decoration-slate-500 transition-colors">
-                  <%= t("download.ios.testflightSecondary") %>
+                <h3>iPhone · iPad</h3>
+                <p class="dl-meta"><%= t("download.ios.feature1") %></p>
+              </div>
+              <% if (iosAppStoreUrl) { %>
+                <a class="dl-action" href="<%= iosAppStoreUrl %>" target="_blank" rel="noopener">
+                  <span><%= t("download.ios.appStore") %><% if (iosVersion) { %> · v<%= iosVersion %><% } %></span>
+                </a>
+              <% } else if (iosTestFlightUrl) { %>
+                <a class="dl-action" href="<%= iosTestFlightUrl %>" target="_blank" rel="noopener"><%= t("download.ios.testflightPrimary") %></a>
+              <% } else { %>
+                <p><%= t("download.ios.inReview") %></p>
+              <% } %>
+            </div>
+            <% if (iosAppStoreUrl && iosTestFlightUrl) { %>
+              <div class="dl-help">
+                <a href="<%= iosTestFlightUrl %>" target="_blank" rel="noopener"><%= t("download.ios.testflightSecondary") %></a>
+              </div>
+            <% } else if (!iosAppStoreUrl && iosEtaWeek) { %>
+              <p class="dl-meta"><%= t(iosTestFlightUrl ? "download.ios.reviewPending" : "download.etaPrefix", { eta: iosEtaWeek }) %></p>
+            <% } %>
+          <% } else if (group.files.length) { %>
+            <% for (const file of group.files) { const action = installerAction(file); %>
+              <div class="dl-file" data-system="<%= file.platform === 'macIntel' ? 'mac' : file.platform %>">
+                <div>
+                  <h3><%= file.label %></h3>
+                  <div class="dl-links">
+                    <% if (file.size) { %><span><%= file.size %></span><% } %>
+                    <% if (file.alternate || file.mirror) { %>
+                      <span><%= t("download.mirror.prefix") %></span>
+                      <% for (const [url, key] of [[file.alternate, "download.mirror.github"], [file.mirror, "download.mirror.gitee"]]) { if (url) { %>
+                        <a href="<%= url %>" target="_blank" rel="noopener" aria-label="<%= t(key) %> · <%= file.label %>"><%= t(key) %></a>
+                      <% } } %>
+                    <% } %>
+                  </div>
+                </div>
+                <a class="dl-action" href="<%= file.url %>" aria-label="<%= action %> · <%= file.label %>">
+                  <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>
+                  <span><%= action %></span>
                 </a>
               </div>
             <% } %>
-          <% } else if (iosTestFlightUrl) { %>
-            <div>
-              <a href="<%= iosTestFlightUrl %>" target="_blank" rel="noopener"
-                 class="inline-flex items-center justify-center rounded-lg bg-brand-600 px-5 py-2.5 text-sm font-medium text-white hover:bg-brand-700 transition-colors">
-                <%= t("download.ios.testflightPrimary") %>
-              </a>
-            </div>
-            <p class="text-xs text-slate-400">
-              <%= t("download.ios.reviewPending", { eta: iosEtaWeek }) %>
-            </p>
           <% } else { %>
-            <div>
-              <button disabled
-                      class="inline-flex items-center justify-center rounded-lg border border-slate-200 bg-slate-50 px-5 py-2.5 text-sm font-medium text-slate-400 cursor-not-allowed">
-                <%= t("download.ios.inReview") %>
-              </button>
-            </div>
-            <p class="text-xs text-slate-400">
-              <%= t("download.etaPrefix", { eta: iosEtaWeek }) %>
-            </p>
-          <% } %>
-        </div>
-      </div>
-    </div>
-
-    <!-- ===== Android ===== -->
-    <div class="grid gap-3 sm:grid-cols-[210px_1fr] sm:gap-8 py-6">
-      <div>
-        <h2 class="text-sm font-semibold text-slate-900">Android</h2>
-        <p class="mt-1 text-sm text-slate-500">Phone · Tablet</p>
-      </div>
-      <div class="min-w-0">
-        <% if (androidVersion) { %><p class="text-xs font-mono text-slate-400">v<%= androidVersion %></p><% } %>
-        <ul class="mt-3 text-sm text-slate-600 space-y-1.5">
-          <li class="flex items-center gap-2"><span class="text-slate-900">·</span> <%= t("download.android.feature1") %></li>
-          <li class="flex items-center gap-2"><span class="text-slate-900">·</span> <%= t("download.android.feature2") %></li>
-        </ul>
-
-        <% if (typeof androidNotes !== 'undefined' && androidNotes) { %>
-          <details class="text-xs text-slate-500 group/notes mt-4">
-            <summary class="cursor-pointer hover:text-slate-700 select-none list-none flex items-center gap-1">
-              <span class="transition-transform group-open/notes:rotate-90">▸</span>
-              <%= t("download.releaseNotes") %>
-            </summary>
-            <div class="mt-2 pl-4 border-l-2 border-slate-200 whitespace-pre-line leading-relaxed max-w-2xl">
-<%= androidNotes %>
-            </div>
-          </details>
-        <% } %>
-
-        <div class="mt-5 space-y-2.5">
-          <% if (androidApkUrl) { %>
-            <div>
-              <a href="<%= androidApkUrl %>" target="_blank" rel="noopener"
-                 class="inline-flex items-center justify-center rounded-lg bg-brand-600 px-5 py-2.5 text-sm font-medium text-white hover:bg-brand-700 transition-colors">
-                <%= androidApkSize ? t("download.android.apkButton", { size: androidApkSize }) : "APK" %>
-              </a>
-            </div>
-            <%# 备选链接只在「本站真的有这个文件」时才非空（服务端 stat 过）。
-                它出现 = 主按钮走的是本站，这一条是给下不动本站的人兜底。 %>
-            <% if (androidApkAltUrl) { %>
-              <p class="text-xs text-slate-500">
-                <%= t("download.mirror.prefix") %>
-                <a href="<%= androidApkAltUrl %>" target="_blank" rel="noopener"
-                   class="underline decoration-slate-300 underline-offset-4 hover:text-slate-900 hover:decoration-slate-500 transition-colors"><%= t("download.mirror.github") %></a>
-              </p>
-            <% } %>
-            <%# 镜像直达（Gitee）：清单里填了 mirrorUrl 才出现。和备选的区别是
-                它不依赖本站有没有文件 —— 它是发布时就钉好的第三个来源。 %>
-            <% if (typeof androidMirrorUrl !== 'undefined' && androidMirrorUrl) { %>
-              <p class="text-xs text-slate-500">
-                <%= t("download.mirror.prefix") %>
-                <a href="<%= androidMirrorUrl %>" target="_blank" rel="noopener"
-                   class="underline decoration-slate-300 underline-offset-4 hover:text-slate-900 hover:decoration-slate-500 transition-colors"><%= t("download.mirror.gitee") %></a>
-              </p>
-            <% } %>
-            <% if (typeof androidApkSha256 !== 'undefined' && androidApkSha256) { %>
-              <p class="text-xs text-slate-400">
-                <%= t("download.checksum") %>
-                <span class="block font-mono break-all mt-0.5 text-slate-500"><%= androidApkSha256 %></span>
-              </p>
-            <% } %>
-          <% } else { %>
-            <div class="flex flex-wrap gap-4 text-sm font-medium text-brand-700">
-              <a class="hover:underline" href="<%= androidApkGitHub %>" target="_blank" rel="noopener">GitHub Releases ↗</a>
-              <a class="hover:underline" href="<%= androidApkGitee %>" target="_blank" rel="noopener">Gitee ↗</a>
+            <div class="dl-links">
+              <a href="<%= group.github %>" target="_blank" rel="noopener">GitHub Releases ↗</a>
+              <a href="<%= group.gitee %>" target="_blank" rel="noopener">Gitee ↗</a>
             </div>
           <% } %>
-        </div>
-      </div>
-    </div>
 
-    <!-- ===== Desktop ===== -->
-    <div class="grid gap-3 sm:grid-cols-[210px_1fr] sm:gap-8 py-6">
-      <div>
-        <h2 class="text-sm font-semibold text-slate-900"><%= t("download.desktop.title") %></h2>
-        <% if (installers.length) { %>
-          <p class="mt-1 text-sm text-slate-500"><%= [...new Set(installers.map(item => item.label.split(' · ')[0]))].join(' · ') %></p>
-        <% } %>
-      </div>
-      <div class="min-w-0">
-        <% if (desktopVersion) { %><p class="text-xs font-mono text-slate-400">v<%= desktopVersion %></p><% } %>
-        <ul class="mt-3 text-sm text-slate-600 space-y-1.5">
-          <li class="flex items-center gap-2"><span class="text-slate-900">·</span> <%= t("download.desktop.feature1") %></li>
-          <li class="flex items-center gap-2"><span class="text-slate-900">·</span> <%= t("download.desktop.feature2") %></li>
-        </ul>
-
-        <% if (desktopNotes) { %>
-          <details class="text-xs text-slate-500 group/notes mt-4">
-            <summary class="cursor-pointer hover:text-slate-700 select-none list-none flex items-center gap-1">
-              <span class="transition-transform group-open/notes:rotate-90">▸</span>
-              <%= t("download.releaseNotes") %>
-            </summary>
-            <div class="mt-2 pl-4 border-l-2 border-slate-200 whitespace-pre-line leading-relaxed max-w-2xl">
-<%= desktopNotes %>
-            </div>
-          </details>
-        <% } %>
-
-        <div class="mt-5 space-y-2.5">
-          <% if (installers.length) { %>
-            <ul class="divide-y divide-slate-200 overflow-hidden rounded-xl border border-slate-200 bg-white">
-              <% for (const item of installers) { %>
-                <li class="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
-                  <div class="min-w-0">
-                    <p class="text-sm font-semibold text-slate-900"><%= item.label %></p>
-                    <div class="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-1 text-xs text-slate-500">
-                      <% if (item.size) { %><span class="tabular-nums"><%= item.size %></span><% } %>
-                      <% if (item.alternate) { %>
-                        <a href="<%= item.alternate %>" target="_blank" rel="noopener" class="underline underline-offset-4 hover:text-brand-700"><%= t("download.mirror.prefix") %> <%= t("download.mirror.github") %></a>
-                      <% } %>
-                      <% if (item.mirror) { %>
-                        <a href="<%= item.mirror %>" target="_blank" rel="noopener" class="underline underline-offset-4 hover:text-brand-700"><%= t("download.mirror.gitee") %></a>
-                      <% } %>
-                    </div>
-                  </div>
-                  <a href="<%= item.url %>" aria-label="<%= item.action %> · <%= item.label %>"
-                     class="inline-flex min-h-10 items-center justify-center gap-2 rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-brand-700 focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2">
-                    <svg aria-hidden="true" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>
-                    <%= item.action %>
-                  </a>
-                </li>
+          <% if (group.id !== "ios" && (group.files.length || group.notes)) { %>
+            <div class="dl-help">
+              <% if (group.id === "desktop" && hasMac) { %>
+                <details>
+                  <summary><%= t("download.macHelp.summary") %></summary>
+                  <% const guide = localized("download.macChip", ""); if (guide) { %>
+                    <p class="dl-chip-guide"><%= guide %></p>
+                  <% } %>
+                  <p><%= t("download.macHelp.body") %></p>
+                </details>
+              <% } else if (group.id === "android" && androidApkUrl) { %>
+                <details>
+                  <summary><%= t("download.apkHelp.summary") %></summary>
+                  <ol>
+                    <li><%= t("download.apkHelp.step1") %></li>
+                    <li><%= t("download.apkHelp.step2") %></li>
+                    <li><%= t("download.apkHelp.step3") %></li>
+                  </ol>
+                </details>
               <% } %>
-            </ul>
-            <% if (installers.some(item => item.sha256)) { %>
-              <details class="text-xs text-slate-500">
-                <summary class="cursor-pointer hover:text-slate-700"><%= t("download.checksum") %></summary>
-                <ul class="mt-2 space-y-2">
-                  <% for (const item of installers) { if (item.sha256) { %>
-                    <li><%= item.label %><span class="block font-mono break-all text-[11px] text-slate-500 mt-0.5"><%= item.sha256 %></span></li>
-                  <% } } %>
-                </ul>
-              </details>
-            <% } %>
-          <% } else { %>
-            <div class="flex flex-wrap gap-4 text-sm font-medium text-brand-700">
-              <a class="hover:underline" href="<%= desktopGitHub %>" target="_blank" rel="noopener">GitHub Releases ↗</a>
-              <a class="hover:underline" href="<%= desktopGitee %>" target="_blank" rel="noopener">Gitee ↗</a>
+              <% if (group.notes) { %>
+                <details>
+                  <summary><%= t("download.releaseNotes") %></summary>
+                  <p class="dl-notes"><%= group.notes %></p>
+                </details>
+              <% } %>
+              <% if (group.files.some(file => file.sha256)) { %>
+                <details>
+                  <summary><%= t("download.checksum") %></summary>
+                  <ul>
+                    <% for (const file of group.files) { if (file.sha256) { %>
+                      <li>
+                        <div class="dl-checksum">
+                          <span><%= file.label %></span>
+                          <button type="button" data-bwc-copy="<%= file.sha256 %>" data-bwc-copy-msg="<%= t('common.copied') %>" aria-label="<%= t('common.copy') %> · <%= file.label %> · SHA-256"><%= t("common.copy") %></button>
+                        </div>
+                        <code><%= file.sha256 %></code>
+                      </li>
+                    <% } } %>
+                  </ul>
+                </details>
+              <% } %>
             </div>
           <% } %>
         </div>
-      </div>
-    </div>
-
-    <!-- ===== Web / PWA ===== -->
-    <div class="grid gap-3 sm:grid-cols-[210px_1fr] sm:gap-8 py-6">
-      <div>
-        <h2 class="text-sm font-semibold text-slate-900"><%= t("download.web.title") %></h2>
-        <p class="mt-1 text-sm text-slate-500"><%= t("download.web.pwaBadge") %></p>
-      </div>
-      <div class="min-w-0">
-        <p class="text-sm sm:text-[15px] leading-relaxed text-slate-600 max-w-2xl">
-          <%= t("download.web.desc") %>
-        </p>
-        <div class="mt-5">
-          <a href="/app"
-             class="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-5 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 hover:border-slate-400 transition-colors">
-            <%= t("download.web.open") %>
-            <svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
-          </a>
-        </div>
-      </div>
-    </div>
-
-  </div>
-</section>
-
-<!-- ============ Help: APK install + macOS Gatekeeper ============ -->
-<% if (androidApkUrl || hasMac) { %>
-<section>
-  <div class="divide-y divide-slate-200 border-b border-slate-200">
-    <% if (androidApkUrl) { %>
-      <div class="py-8">
-        <details>
-          <summary class="cursor-pointer text-sm font-medium text-slate-800 hover:text-slate-900 select-none">
-            <%= t("download.apkHelp.summary") %>
-          </summary>
-          <ol class="mt-3 ml-4 list-decimal space-y-1.5 text-sm text-slate-600 max-w-2xl">
-            <li><%= t("download.apkHelp.step1") %></li>
-            <li><%= t("download.apkHelp.step2") %></li>
-            <li><%= t("download.apkHelp.step3") %></li>
-          </ol>
-          <p class="mt-3 text-xs text-slate-400 max-w-2xl">
-            <%= t("download.apkHelp.note") %>
-          </p>
-        </details>
-      </div>
-    <% } %>
-    <% if (hasMac) { %>
-      <div class="py-8">
-        <details>
-          <summary class="cursor-pointer text-sm font-medium text-slate-800 hover:text-slate-900 select-none">
-            <%= t("download.macHelp.summary") %>
-          </summary>
-          <p class="mt-3 text-sm text-slate-600 leading-relaxed max-w-2xl">
-            <%= t("download.macHelp.body") %>
-          </p>
-        </details>
-      </div>
+      </section>
     <% } %>
   </div>
-</section>
-<% } %>
 
-<!-- ============ Source code ============ -->
-<section class="py-12">
-  <h2 class="text-xl sm:text-2xl font-semibold tracking-tight text-slate-900"><%= t("download.source.eyebrow") %></h2>
-  <p class="mt-3 max-w-2xl text-sm sm:text-[15px] leading-relaxed text-slate-600">
-    <%- t("download.source.note") %>
-  </p>
-  <div class="mt-6 flex flex-wrap items-center gap-x-6 gap-y-2">
-    <a href="https://github.com/wuha-like-sleep/by-wave-calendar" target="_blank" rel="noopener"
-       class="inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-slate-900 underline decoration-slate-300 underline-offset-4 hover:decoration-slate-500 transition-colors">
-      <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" viewBox="0 0 24 24" fill="currentColor"><path d="M12 0C5.37 0 0 5.37 0 12c0 5.3 3.438 9.8 8.205 11.387.6.113.82-.26.82-.577v-2.234c-3.338.726-4.033-1.416-4.033-1.416-.546-1.387-1.333-1.756-1.333-1.756-1.089-.745.083-.729.083-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.418-1.305.762-1.605-2.665-.305-5.467-1.334-5.467-5.93 0-1.31.468-2.382 1.235-3.222-.135-.303-.54-1.524.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.4 3-.405 1.02.005 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.652.24 2.873.12 3.176.765.84 1.23 1.912 1.23 3.222 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22v3.293c0 .32.21.694.825.577C20.565 21.795 24 17.295 24 12c0-6.63-5.37-12-12-12z"/></svg>
-      GitHub
-    </a>
-    <a href="https://gitee.com/zhaorunsen/by-wave-calendar" target="_blank" rel="noopener"
-       class="inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-slate-900 underline decoration-slate-300 underline-offset-4 hover:decoration-slate-500 transition-colors">
-      <%= t("download.source.gitee") %>
-    </a>
-    <a href="/support" class="inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-slate-900 underline decoration-slate-300 underline-offset-4 hover:decoration-slate-500 transition-colors">
-      <%= t("download.source.support") %>
-    </a>
-  </div>
-</section>
+  <section class="dl-foot">
+    <div>
+      <h2><%= t("download.web.title") %></h2>
+      <p><%= t("download.web.desc") %></p>
+    </div>
+    <a href="/app"><%= t("download.web.open") %> →</a>
+  </section>
+  <section class="dl-foot">
+    <div>
+      <h2><%= t("download.source.eyebrow") %></h2>
+      <p><%- t("download.source.note") %></p>
+    </div>
+    <div class="dl-links">
+      <a href="https://github.com/wuha-like-sleep/by-wave-calendar" target="_blank" rel="noopener">GitHub</a>
+      <a href="https://gitee.com/zhaorunsen/by-wave-calendar" target="_blank" rel="noopener"><%= t("download.source.gitee") %></a>
+      <a href="/support"><%= t("download.source.support") %></a>
+    </div>
+  </section>
+</div>
+
+<script nonce="<%= typeof cspNonce !== 'undefined' ? cspNonce : '' %>">
+  (() => {
+    // Only rank existing links. The browser cannot reliably identify a Mac chip.
+    const ua = navigator.userAgent;
+    const system = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1) ? "ios"
+      : /Android/.test(ua) ? "android" : /Windows NT/.test(ua) ? "win"
+      : /Macintosh/.test(ua) ? "mac" : /Linux/.test(ua) ? "linux" : null;
+    if (!system) return;
+    const list = document.getElementById("download-platforms");
+    const matches = Array.from(list.querySelectorAll(".dl-file")).filter(row =>
+      row.dataset.system === system && row.querySelector("a.dl-action"));
+    if (!matches.length) return;
+    const panel = matches[0].closest(".dl-panel");
+    list.prepend(panel);
+    const tag = panel.querySelector(".dl-tag");
+    tag.append((tag.textContent ? " · " : "") + ({ ios: "iOS", android: "Android", mac: "macOS", win: "Windows", linux: "Linux" })[system]);
+    tag.hidden = false;
+    if (system === "mac") {
+      const guide = panel.querySelector(".dl-chip-guide");
+      if (guide) panel.querySelector("header").append(guide);
+    }
+    panel.querySelector(".dl-files").prepend(...matches);
+    matches.forEach(row => row.classList.add("dl-preferred"));
+  })();
+</script>

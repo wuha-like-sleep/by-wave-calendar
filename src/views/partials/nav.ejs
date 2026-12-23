@@ -1,70 +1,69 @@
-<header class="bwc-site-nav sticky top-0 z-40 border-b border-slate-200 bg-white/80 backdrop-blur supports-[backdrop-filter]:bg-white/70">
+<header class="bwc-site-nav sticky top-0 z-40 border-b border-slate-200 bg-white [&_a:focus-visible]:outline-offset-2 [&_select:focus-visible]:outline [&_select:focus-visible]:outline-current">
   <div class="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
-    <div class="flex h-14 items-center justify-between gap-2 sm:gap-4">
-      <a href="<%= user ? '/app' : '/' %>" class="flex shrink-0 items-center gap-2.5 font-semibold text-slate-900">
+    <div class="flex min-h-14 items-center justify-between gap-2 sm:gap-4">
+      <a href="<%= user ? '/app' : '/' %>" aria-label="<%= (typeof siteName !== 'undefined' && siteName) ? siteName : 'ByWave Calendar' %>"
+         class="flex min-h-11 min-w-11 items-center gap-2 font-semibold text-slate-900 [&_img]:shrink-0">
         <% if (typeof siteLogoUrl !== 'undefined' && siteLogoUrl) { %>
           <img src="<%= siteLogoUrl %>" alt="logo" class="h-9 w-9 rounded-xl object-cover ring-1 ring-slate-200" />
         <% } else { %>
           <img src="/static/brand/logo-small.svg?v=<%= typeof assetVersion !== 'undefined' ? assetVersion : '1' %>" alt="" width="36" height="36" class="h-9 w-9" />
         <% } %>
-        <span class="hidden sm:inline text-base whitespace-nowrap"><%= (typeof siteName !== 'undefined' && siteName) ? siteName : 'ByWave-Calendar' %></span>
+        <span class="hidden sm:inline text-base truncate"><%= (typeof siteName !== 'undefined' && siteName) ? siteName : 'ByWave-Calendar' %></span>
         <%# Logged-out bar: below 480px the language select + sign-in/register
             buttons need the room more than the brand wordmark does (long
             locales overflowed the viewport) — the logo stays. Logged-in
             pages keep the name: their right side is just two icon buttons. %>
-        <span class="sm:hidden text-base whitespace-nowrap<% if (!user) { %> max-[479px]:hidden<% } %>"><%= (typeof siteName !== 'undefined' && siteName) ? siteName.split(/[\s·-]/)[0] : 'ByWave' %></span>
+        <span class="sm:hidden text-base truncate<% if (!user) { %> max-[479px]:hidden<% } %>"><%= (typeof siteName !== 'undefined' && siteName) ? siteName.split(/[\s·-]/)[0] : 'ByWave' %></span>
       </a>
 
       <% if (user) { %>
-        <nav class="hidden md:flex items-center gap-1 text-sm text-slate-600">
-          <a href="/app" class="px-3 py-1.5 rounded-md hover:bg-slate-100"><%= t("nav.calendar") %></a>
-          <a href="/app/shopping-lists" class="px-3 py-1.5 rounded-md hover:bg-slate-100"><%= t("nav.shoppingLists") %></a>
-          <a href="/app/settings" class="px-3 py-1.5 rounded-md hover:bg-slate-100"><%= t("nav.settings") %></a>
+        <nav class="hidden lg:flex shrink-0 items-center gap-1 text-sm text-slate-600">
+          <a href="/app" class="px-2 py-2 rounded-md hover:bg-slate-100"><%= t("nav.calendar") %></a>
+          <a href="/app/shopping-lists" class="px-2 py-2 rounded-md hover:bg-slate-100"><%= t("nav.shoppingLists") %></a>
+          <a href="/app/settings" class="px-2 py-2 rounded-md hover:bg-slate-100"><%= t("nav.settings") %></a>
           <% if (user.isAdmin) { %>
-            <a href="/admin" class="px-3 py-1.5 rounded-md text-amber-700 hover:bg-amber-50"><%= t("nav.admin") %></a>
+            <a href="/admin" class="px-2 py-2 rounded-md text-amber-700 hover:bg-amber-50"><%= t("nav.admin") %></a>
           <% } %>
         </nav>
-        <div class="flex items-center gap-2">
+        <div class="flex min-w-0 items-center gap-2">
           <a href="/app/search" data-bwc-search title="<%= t("nav.searchTitle") %>"
-             class="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-sm text-slate-500 hover:bg-slate-100 hover:text-slate-700"
+             class="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-sm text-slate-600 lg:min-h-9 lg:min-w-9 hover:bg-slate-100 hover:text-slate-700"
              aria-label="<%= t("nav.search") %>">
             <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
-            <span class="hidden lg:inline"><%= t("search.heading") %></span>
-            <kbd class="hidden lg:inline rounded border border-slate-300 bg-white px-1 text-[11px] leading-tight text-slate-400">⌘K</kbd>
+            <span class="hidden xl:inline"><%= t("search.heading") %></span>
+            <kbd class="hidden xl:inline rounded border border-slate-300 bg-white px-1 text-[11px] leading-tight text-slate-600">⌘K</kbd>
           </a>
           <a href="/app/notifications" title="<%= t("nav.notifications") %>"
-             class="relative inline-flex items-center justify-center rounded-lg border border-slate-200 bg-slate-50 p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-700"
+             class="relative inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 p-1.5 text-slate-600 lg:min-h-9 lg:min-w-9 hover:bg-slate-100 hover:text-slate-700"
              aria-label="<%= t("nav.notifications") %>">
             <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
             <span id="bwc-notif-badge" hidden class="pointer-events-none absolute -top-1.5 -right-1.5 min-w-[1.1rem] rounded-full bg-red-600 px-1 text-center text-[10px] font-semibold leading-[1.1rem] text-white shadow-sm ring-2 ring-white"></span>
           </a>
-          <%# Below md these two move into #mobile-menu. Leaving them in the bar
-              at 375px squeezed the sign-out button to 40px wide and the browser
-              broke its label onto one character per line, spilling out of the
-              header. Everything they do is still one tap away via the menu. %>
-          <div class="hidden md:block"><%- include('lang-switcher') %></div>
-          <span class="hidden md:inline text-sm text-slate-500 truncate max-w-[12rem]"><%= user.displayName || user.email %></span>
-          <form method="post" action="/sign-out" class="m-0 hidden md:block">
+          <%# Keep the compact menu through tablet widths. At desktop widths
+              the account name may truncate, but actions stay reachable. %>
+          <div class="hidden lg:block shrink-0"><%- include('lang-switcher') %></div>
+          <span class="hidden lg:inline text-sm text-slate-600 truncate max-w-[10rem]"><%= user.displayName || user.email %></span>
+          <form method="post" action="/sign-out" class="m-0 hidden lg:block shrink-0">
             <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
             <button type="submit" class="text-sm px-3 py-1.5 rounded-md border border-slate-200 hover:bg-slate-50 whitespace-nowrap"><%= t("nav.signOut") %></button>
           </form>
-          <button type="button" class="md:hidden p-2 rounded-md hover:bg-slate-100" data-bwc-toggle="#mobile-menu" aria-label="menu">
+          <button type="button" class="lg:hidden min-h-11 min-w-11 inline-flex items-center justify-center rounded-md hover:bg-slate-100" data-bwc-toggle="#mobile-menu" aria-controls="mobile-menu" aria-label="menu">
             <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
           </button>
         </div>
       <% } else { %>
-        <div class="flex items-center gap-1.5 sm:gap-2 text-sm">
+        <div class="flex min-w-0 items-center gap-1 sm:gap-2 text-sm [&_select]:min-h-11 lg:[&_select]:min-h-9 max-[379px]:[&_select]:max-w-[4.75rem] max-[379px]:[&_select]:px-1">
           <%- include('lang-switcher') %>
-          <a href="/login" class="px-2 sm:px-3 py-1.5 rounded-md text-slate-700 hover:bg-slate-100 whitespace-nowrap"><%= t("nav.signIn") %></a>
+          <a href="/login" class="inline-flex min-h-11 min-w-11 lg:min-h-9 items-center justify-center text-center px-1.5 sm:px-3 py-1.5 rounded-md text-slate-700 hover:bg-slate-100"><%= t("nav.signIn") %></a>
           <% if (registrationOpen) { %>
-            <a href="/register" class="px-2 sm:px-3 py-1.5 rounded-md bg-brand-600 text-white hover:bg-brand-700 whitespace-nowrap"><%= t("nav.register") %></a>
+            <a href="/register" class="inline-flex min-h-11 min-w-11 lg:min-h-9 items-center justify-center text-center px-1.5 sm:px-3 py-1.5 rounded-md bg-brand-600 text-white hover:bg-brand-700"><%= t("nav.register") %></a>
           <% } %>
         </div>
       <% } %>
     </div>
 
     <% if (user) { %>
-      <nav id="mobile-menu" class="md:hidden hidden pb-3 flex-col gap-1 text-sm text-slate-700">
+      <nav id="mobile-menu" class="lg:hidden hidden flex max-h-[calc(100dvh-4rem)] overflow-y-auto overscroll-contain pb-3 flex-col gap-1 text-sm text-slate-700 [&_a]:flex [&_a]:items-center [&_a]:min-h-11 [&_select]:min-h-11 [&_button]:min-h-11">
         <a href="/app/search" data-bwc-search class="px-3 py-2 rounded-md hover:bg-slate-100"><%= t("search.heading") %></a>
         <a href="/app/notifications" class="px-3 py-2 rounded-md hover:bg-slate-100"><%= t("nav.notifications") %></a>
         <a href="/app" class="px-3 py-2 rounded-md hover:bg-slate-100"><%= t("nav.calendar") %></a>
@@ -73,7 +72,7 @@
         <% if (user.isAdmin) { %>
           <a href="/admin" class="px-3 py-2 rounded-md text-amber-700 hover:bg-amber-50"><%= t("nav.admin") %></a>
         <% } %>
-        <%# The desktop bar's language switcher and sign-out live here below md. %>
+        <%# The desktop bar's language switcher and sign-out live here below lg. %>
         <div class="mt-2 border-t border-slate-100 pt-2">
           <div class="px-3 py-1 text-xs text-slate-400 truncate"><%= user.displayName || user.email %></div>
           <div class="px-3 py-1.5"><%- include('lang-switcher', { wide: true }) %></div>
