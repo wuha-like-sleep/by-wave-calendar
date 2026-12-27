@@ -72,7 +72,7 @@ ByWave Calendar 是一个**自己服务器上跑的日历共享平台**。一个
 
 桌面端 1.3.3 的下载与校验清单见 [GitHub 发行页](https://github.com/wuha-like-sleep/by-wave-calendar/releases/tag/desktop-v1.3.3)。Mac 两种架构均已签名并公证；Windows 安装器尚未签名。
 
-Gitee 镜像：[桌面端 1.3.3](https://gitee.com/zhaorunsen/by-wave-calendar/releases#release-desktop-v1.3.3) · [Android 0.13.2](https://gitee.com/zhaorunsen/by-wave-calendar/releases#release-android-v0.13.2) · [服务端 1.9.2](https://gitee.com/zhaorunsen/by-wave-calendar/releases#release-v1.9.2)。每个发行版均提供 SHA-256 校验清单。Linux 本次保持 1.2.0。
+Gitee 镜像：[桌面端 1.3.3](https://gitee.com/zhaorunsen/by-wave-calendar/releases#release-desktop-v1.3.3) · [Android 0.13.2](https://gitee.com/zhaorunsen/by-wave-calendar/releases#release-android-v0.13.2) · [服务端 2.0.0](https://gitee.com/zhaorunsen/by-wave-calendar/releases#release-v2.0.0)。每个发行版均提供 SHA-256 校验清单。Linux 本次保持 1.2.0。
 Windows / macOS 双向日历接入见 [系统日历配置](docs/system-calendar-sync.md)。
 
 <div align="center">

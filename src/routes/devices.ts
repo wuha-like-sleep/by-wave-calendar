@@ -177,12 +177,22 @@ function authViaOf(req: FastifyRequest): string {
   return typeof via === "string" && via ? via : "session";
 }
 
-// A personal API token must never approve a web pair: approving turns
-// whoever polls into a full mfaSatisfied browser session, so letting a
-// (possibly leaked / lower-assurance) API token approve would let it
-// upgrade itself into exactly the credential class it is not.
+// Personal API tokens must never issue independent browser or device
+// credentials, including one-time codes that can be exchanged for them.
 function apiTokenApproveBlocked(req: FastifyRequest): boolean {
   return authViaOf(req).startsWith("api_token");
+}
+
+// requireUserOrSend sets authVia. Check it before creating a code or
+// looking up a pending pair, including the legacy web-pair fallback.
+async function requireCredentialIssuerOrSend(req: FastifyRequest, reply: FastifyReply) {
+  const user = await requireUserOrSend(req, reply);
+  if (!user) return null;
+  if (apiTokenApproveBlocked(req)) {
+    reply.code(403).send({ error: "api_token_cannot_approve" });
+    return null;
+  }
+  return user;
 }
 
 function _purgeExpiredWebPairs() {
@@ -357,11 +367,10 @@ function tr(req: FastifyRequest, key: string): string {
 
 export async function deviceRoutes(app: FastifyInstance) {
   // -------- pair-init (web user starts the QR flow) --------
-  // We accept any authed user (cookie or bearer). The response carries
-  // both the structured payload (for the app to consume after scan) and
+  // The response carries the structured payload for the scanning app and
   // an SVG-encoded QR for the web page to drop in directly.
   app.post("/devices/pair-init", async (req, reply) => {
-    const user = await requireUserOrSend(req, reply);
+    const user = await requireCredentialIssuerOrSend(req, reply);
     if (!user) return reply;
     if (!(await ensureAppsEnabled(reply, req))) return;
     const { code, expiresAt } = await initPairing(user.id);
@@ -1437,7 +1446,7 @@ export async function deviceRoutes(app: FastifyInstance) {
     // 第三方 OAuth 一律不许碰:把 token 换成完整浏览器会话。
     config: { oauthScope: "deny", rateLimit: { max: 20, timeWindow: "1 minute" } },
   }, async (req, reply) => {
-    const user = await requireUserOrSend(req, reply);
+    const user = await requireCredentialIssuerOrSend(req, reply);
     if (!user) return reply;
     const body = z.object({
       next: z.string().min(1).max(200).regex(/^\/app(\/.*)?$/, "next 必须以 /app/ 开头").optional(),
@@ -1602,7 +1611,7 @@ export async function deviceRoutes(app: FastifyInstance) {
   }, async (req, reply) => {
     if (!(await ensureAppsEnabled(reply, req))) return;
     _purgeExpiredDesktopPairs();
-    const user = await requireUserOrSend(req, reply);
+    const user = await requireCredentialIssuerOrSend(req, reply);
     if (!user) return reply;
 
     const code = String(req.body?.code ?? "").toUpperCase().trim();
@@ -1664,13 +1673,6 @@ export async function deviceRoutes(app: FastifyInstance) {
         return reply.code(409).send({ error: "not_pending", status: webP.status });
       }
       if (!(await ensureQrLoginEnabled(reply, req))) return;
-      // Web pairs only — the desktopPairs branch above is untouched.
-      // A personal API token may not approve: approval plants a full
-      // mfaSatisfied browser session, which would let a token upgrade
-      // itself into the credential class it is not.
-      if (apiTokenApproveBlocked(req)) {
-        return reply.code(403).send({ error: "api_token_cannot_approve" });
-      }
       webP.status = "approved";
       webP.userId = user.id;
       webP.approvedVia = authViaOf(req);
@@ -1911,7 +1913,7 @@ export async function deviceRoutes(app: FastifyInstance) {
     if (!(await ensureAppsEnabled(reply, req))) return;
     if (!(await ensureQrLoginEnabled(reply, req))) return;
     _purgeExpiredWebPairs();
-    const user = await requireUserOrSend(req, reply);
+    const user = await requireCredentialIssuerOrSend(req, reply);
     if (!user) return reply;
 
     const code = String(req.body?.code ?? "").toUpperCase().trim();
@@ -1921,11 +1923,6 @@ export async function deviceRoutes(app: FastifyInstance) {
     if (!p) return reply.code(404).send({ error: "expired_or_unknown" });
     if (p.status !== "pending") {
       return reply.code(409).send({ error: "not_pending", status: p.status });
-    }
-    // Same rule as the desktop-pair-approve web fallback: a personal
-    // API token must not approve its way into a full browser session.
-    if (apiTokenApproveBlocked(req)) {
-      return reply.code(403).send({ error: "api_token_cannot_approve" });
     }
     p.status = "approved";
     p.userId = user.id;
@@ -2010,7 +2007,7 @@ export async function pairPageRoutes(app: FastifyInstance) {
       );
     }
     _purgeExpiredDesktopPairs();
-    const user = await requireUserOrSend(req, reply);
+    const user = await requireCredentialIssuerOrSend(req, reply);
     if (!user) return reply;
     const code = req.params.code.toUpperCase();
     const p = desktopPairs.get(code);
@@ -2103,16 +2100,8 @@ export async function pairPageRoutes(app: FastifyInstance) {
   app.post<{ Params: { code: string } }>("/web-pair/:code/approve", async (req, reply) => {
     if (!verifyCsrf(req, reply)) return;
     _purgeExpiredWebPairs();
-    const user = await requireUserOrSend(req, reply);
+    const user = await requireCredentialIssuerOrSend(req, reply);
     if (!user) return reply;
-    // Same rule as the API approve endpoints: a request that
-    // authenticated with a personal API token (Bearer wins over the
-    // ambient cookie in requireUserOrSend) must not approve a pair
-    // into a full browser session. A real phone browser never sends a
-    // Bearer token, so this only fires on credential-mixing clients.
-    if (apiTokenApproveBlocked(req)) {
-      return reply.code(403).send({ error: "api_token_cannot_approve" });
-    }
     const code = req.params.code.toUpperCase();
     const p = webPairs.get(code);
     if (!p) return reply.redirect(`/web-pair/${code}`);

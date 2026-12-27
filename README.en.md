@@ -72,7 +72,7 @@ Current client versions:
 
 Downloads and SHA-256 checklists for desktop 1.3.3 are on the [GitHub release page](https://github.com/wuha-like-sleep/by-wave-calendar/releases/tag/desktop-v1.3.3). Both macOS builds are signed and notarised; the Windows installer is not yet signed.
 
-Gitee mirror: [Desktop 1.3.3](https://gitee.com/zhaorunsen/by-wave-calendar/releases#release-desktop-v1.3.3) · [Android 0.13.2](https://gitee.com/zhaorunsen/by-wave-calendar/releases#release-android-v0.13.2) · [Server 1.9.2](https://gitee.com/zhaorunsen/by-wave-calendar/releases#release-v1.9.2). Every release ships a SHA-256 checklist. Linux stays at 1.2.0 this round.
+Gitee mirror: [Desktop 1.3.3](https://gitee.com/zhaorunsen/by-wave-calendar/releases#release-desktop-v1.3.3) · [Android 0.13.2](https://gitee.com/zhaorunsen/by-wave-calendar/releases#release-android-v0.13.2) · [Server 2.0.0](https://gitee.com/zhaorunsen/by-wave-calendar/releases#release-v2.0.0). Every release ships a SHA-256 checklist. Linux stays at 1.2.0 this round.
 Two-way sync with the Windows / macOS system calendars is covered in [System calendar setup](docs/system-calendar-sync.md).
 
 <div align="center">

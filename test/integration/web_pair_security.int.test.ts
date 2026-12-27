@@ -3,8 +3,7 @@
 //       轮询秘密（HttpOnly cookie）；无秘密 / 错秘密与码不存在同样是
 //       404，不给攻击者区分信号 —— 光拿到二维码（拍照/肩窥）兑不了。
 //   二、兑换是原子消费：并发两次轮询只能签出一张会话。
-//   三、个人 API Token 不许批准 web 配对（三条批准路径都算），不许它
-//       把自己升级成一张 mfaSatisfied 的完整浏览器会话。
+//   三、个人 API Token 不许换取网页会话、创建设备配对码或批准任何配对。
 //   四、旧流程回归：桌面配对一字不改地能跑通；手机浏览器批准页
 //       （/web-pair/<CODE>/approve，会话内批准）不受轮询秘密影响。
 import { vi, beforeAll, afterAll, beforeEach, describe, it, expect } from "vitest";
@@ -29,7 +28,7 @@ import { eq } from "drizzle-orm";
 import { ensureSchema, resetDb, makeUser, makeDevice, buildRoutedApp } from "./harness.js";
 import { db, schema } from "../../src/db/client.js";
 
-const { deviceRoutes, pairPageRoutes } = await import("../../src/routes/devices.js");
+const { deviceRoutes, pairPageRoutes, consumeWebSessionToken } = await import("../../src/routes/devices.js");
 const { signAccessToken } = await import("../../src/lib/device_tokens.js");
 const { createApiToken } = await import("../../src/lib/api_token.js");
 const { updateSettings, reloadSettings } = await import("../../src/lib/site_settings.js");
@@ -42,6 +41,24 @@ const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
 async function deviceBearer(userId: string): Promise<string> {
   const d = await makeDevice(userId);
   return signAccessToken(userId, d.id).token;
+}
+
+async function browserHeaders(userId: string) {
+  const sid = newSessionId();
+  await db.insert(schema.sessions).values({
+    id: sid, userId, mfaSatisfied: true,
+    expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+  });
+  return {
+    cookie: `bwc_sid=${encodeURIComponent(app.signCookie(sid))}`,
+    "x-csrf-token": createHmac("sha256", process.env.SESSION_SECRET!).update(sid).digest("hex"),
+  };
+}
+
+async function initDesktopPair(): Promise<string> {
+  const init = await app.inject({ method: "POST", url: "/api/v1/devices/desktop-pair-init", payload: {} });
+  expect(init.statusCode).toBe(200);
+  return init.json<{ code: string }>().code;
 }
 
 type PairInit = { code: string; pollCookie: string; rawSetCookie: string };
@@ -90,7 +107,7 @@ beforeEach(async () => {
   await updateSettings({ apiEnabled: true } as never);
   reloadSettings();
   app = await buildRoutedApp(async (a) => {
-    await a.register(deviceRoutes, { prefix: "/api/v1" });
+    for (const prefix of ["/api", "/api/v1"]) await a.register(deviceRoutes, { prefix });
     await a.register(pairPageRoutes);
   });
 });
@@ -191,6 +208,37 @@ describe("原子消费", () => {
 });
 
 describe("批准侧收紧（API Token 不许批准）", () => {
+  it.each(["/api", "/api/v1"])("%s：写 Token 不能换取网页会话或创建设备配对码", async (prefix) => {
+    const u = await makeUser("exchange@example.com");
+    const tok = await createApiToken({ userId: u.id, label: "t", scope: "write" });
+    for (const path of ["/auth/web-session", "/devices/pair-init"]) {
+      const res = await app.inject({ method: "POST", url: prefix + path, headers: bearer(tok.plain), payload: {} });
+      expect(res.statusCode, path).toBe(403);
+      expect(res.json()).toEqual({ error: "api_token_cannot_approve" });
+    }
+    expect(await db.select().from(schema.devicePairings)).toHaveLength(0);
+    expect(await sessionCount(u.id)).toBe(0);
+  });
+
+  it.each(["/api", "/api/v1", "page"])("%s：写 Token 不得批准桌面配对，设备和配对状态不变", async (via) => {
+    const u = await makeUser("desktop-token@example.com");
+    const tok = await createApiToken({ userId: u.id, label: "t", scope: "write" });
+    const code = await initDesktopPair();
+    // 页面路径使用有效的会话和 CSRF，确保拒绝来自 Token 权限检查。
+    const res = via === "page"
+      ? await app.inject({
+          method: "POST", url: `/desktop-pair/${code}/approve`,
+          headers: { ...await browserHeaders(u.id), ...bearer(tok.plain) }, payload: {},
+        })
+      : await approveViaApp(code, tok.plain, `${via}/devices/desktop-pair-approve`);
+    expect(res.statusCode).toBe(403);
+    expect(res.json()).toEqual({ error: "api_token_cannot_approve" });
+    expect(await db.select().from(schema.devices)).toHaveLength(0);
+    const st = await app.inject({ method: "GET", url: `/api/v1/devices/desktop-pair-status?code=${code}` });
+    expect(st.statusCode).toBe(202);
+    expect(st.json()).toEqual({ status: "pending" });
+  });
+
   it("web-pair-approve：写 Token 批准被拒，配对仍是 pending", async () => {
     const u = await makeUser("tok1@example.com");
     const { code, pollCookie } = await initPair();
@@ -225,11 +273,33 @@ describe("批准侧收紧（API Token 不许批准）", () => {
 });
 
 describe("旧流程回归", () => {
+  it("原生设备可换取一次性网页登录链接", async () => {
+    const u = await makeUser("native@example.com");
+    const res = await app.inject({
+      method: "POST", url: "/api/v1/auth/web-session", headers: bearer(await deviceBearer(u.id)), payload: {},
+    });
+    expect(res.statusCode).toBe(200);
+    const token = new URL(res.json<{ url: string }>().url).searchParams.get("token")!;
+    expect(consumeWebSessionToken(token)).toBe(u.id);
+    expect(consumeWebSessionToken(token)).toBeNull();
+  });
+
+  it("浏览器会话可以创建设备配对码并批准桌面配对", async () => {
+    const u = await makeUser("pair-browser@example.com");
+    const headers = await browserHeaders(u.id);
+    const init = await app.inject({ method: "POST", url: "/api/v1/devices/pair-init", headers, payload: {} });
+    expect(init.statusCode).toBe(200);
+    expect(init.json().code).toBeTruthy();
+    const code = await initDesktopPair();
+    const res = await app.inject({ method: "POST", url: `/desktop-pair/${code}/approve`, headers, payload: {} });
+    expect(res.statusCode).toBe(302);
+    const st = await app.inject({ method: "GET", url: `/api/v1/devices/desktop-pair-status?code=${code}` });
+    expect(st.json()).toMatchObject({ status: "approved", userId: u.id });
+  });
+
   it("桌面配对：init → App 批准 → status 取走令牌，只消费一次", async () => {
     const u = await makeUser("desktop@example.com");
-    const init = await app.inject({ method: "POST", url: "/api/v1/devices/desktop-pair-init", payload: {} });
-    expect(init.statusCode, init.body.slice(0, 300)).toBe(200);
-    const { code } = JSON.parse(init.body) as { code: string };
+    const code = await initDesktopPair();
 
     const ok = await approveViaApp(code, await deviceBearer(u.id), "/api/v1/devices/desktop-pair-approve");
     expect(ok.statusCode, ok.body.slice(0, 300)).toBe(200);
@@ -250,18 +320,10 @@ describe("旧流程回归", () => {
   it("手机浏览器批准页路径：会话内批准后，浏览器带秘密正常兑换", async () => {
     const u = await makeUser("webpage@example.com");
     const { code, pollCookie } = await initPair();
-    // 造一个已登录的手机浏览器会话（生产同一条路：sessions 表真行）。
-    const sid = newSessionId();
-    await db.insert(schema.sessions).values({
-      id: sid, userId: u.id, mfaSatisfied: true,
-      expiresAt: new Date(Date.now() + 60 * 60 * 1000),
-    });
-    const cookie = `bwc_sid=${encodeURIComponent(app.signCookie(sid))}`;
-    const csrf = createHmac("sha256", process.env.SESSION_SECRET!).update(sid).digest("hex");
     const approve = await app.inject({
       method: "POST",
       url: `/web-pair/${code}/approve`,
-      headers: { cookie, "x-csrf-token": csrf, "content-type": "application/json" },
+      headers: await browserHeaders(u.id),
       payload: {},
     });
     expect(approve.statusCode, approve.body.slice(0, 300)).toBe(302);
